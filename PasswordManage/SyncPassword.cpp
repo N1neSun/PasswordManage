@@ -19,6 +19,7 @@ using Json = nlohmann::json;
 struct InternetHandle
 {
     HINTERNET value;
+    std::atomic<bool> closed{false};
     explicit InternetHandle(HINTERNET h) : value(h)
     {
         if (!h)
@@ -26,9 +27,20 @@ struct InternetHandle
     }
     ~InternetHandle()
     {
-        WinHttpCloseHandle(value);
+        Close();
     }
+    void Close() { if (!closed.exchange(true)) WinHttpCloseHandle(value); }
     InternetHandle(const InternetHandle &) = delete;
+};
+struct InterruptRegistration
+{
+    std::shared_ptr<SyncControl> control;
+    InterruptRegistration(std::shared_ptr<SyncControl> token, InternetHandle& request) : control(std::move(token))
+    {
+        if (control)
+            control->SetInterrupt([&request]() { request.Close(); });
+    }
+    ~InterruptRegistration() { if (control) control->ClearInterrupt(); }
 };
 std::wstring Wide(const std::string &s)
 {
@@ -82,11 +94,18 @@ std::function<Response(const wchar_t *, const std::string &, const std::string &
 #endif
 Response Request(const std::map<std::string, std::string> &options, const wchar_t *method,
                  const std::string &resource, const std::string &body = "",
-                 const std::wstring &condition = L"")
+                 const std::wstring &condition = L"", const std::shared_ptr<SyncControl>& control = {})
 {
+    if (control)
+        control->Check();
 #ifdef PASSWORDMANAGE_TEST
     if (requestOverride)
-        return requestOverride(method, resource, body, condition);
+    {
+        auto result = requestOverride(method, resource, body, condition);
+        if (control)
+            control->Check();
+        return result;
+    }
 #endif
     std::string address = options.at("webdav_hostname");
     if (address.empty() || address.find_first_of("?#") != std::string::npos)
@@ -109,6 +128,9 @@ Response Request(const std::map<std::string, std::string> &options, const wchar_
     InternetHandle request(WinHttpOpenRequest(connection.value, method, path.c_str(), nullptr,
                                               WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                               WINHTTP_FLAG_SECURE));
+    InterruptRegistration interrupt(control, request);
+    if (control)
+        control->Check();
     DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     if (!WinHttpSetOption(request.value, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect)))
         throw std::runtime_error("Cannot disable HTTP redirects.");
@@ -163,6 +185,8 @@ Response Request(const std::map<std::string, std::string> &options, const wchar_
         if (!received)
             break;
     }
+    if (control)
+        control->Check();
     return result;
 }
 Json RecordJson(const PasswordColumnInfo &p, const std::string &key)
@@ -281,26 +305,39 @@ void SyncPassword::SaveConfig() const
     if (!WriteStringToFile(AppDataPath(SYNCONFIG_FILE).c_str(), config.dump()))
         throw std::runtime_error("Cannot save WebDAV settings.");
 }
-bool SyncPassword::TestConnection()
+bool SyncPassword::TestConnection(const std::shared_ptr<SyncControl>& control)
 {
-    auto response = Request(m_WebDavOptions, L"PROPFIND", "");
+    auto response = Request(m_WebDavOptions, L"PROPFIND", "", "", L"", control);
     return response.status >= 200 && response.status < 300;
 }
-bool SyncPassword::RunSync()
+bool SyncPassword::RunSync(const std::shared_ptr<SyncControl>& control, const BackgroundSync::Progress& progress)
 {
-    auto &db = SqliteDatabase::GetDBController();
+    m_localChangesPending = m_localApplied = false;
+    auto report = [&](SyncStage stage) {
+        if (control)
+            control->Check();
+        if (progress)
+            progress(stage);
+    };
+    report(SyncStage::Merging);
+    auto connection = SqliteDatabase::OpenForSync();
+    auto &db = *connection;
     std::vector<std::shared_ptr<PasswordColumnInfo>> local;
     db.GetPasswordInfoList(local, true);
     std::map<std::string, Json> merged;
     for (auto &p : local)
     {
+        if (control)
+            control->Check();
         if (merged.count(p->PasswordId))
             throw std::runtime_error("Duplicate local record ID. Resolve duplicates before syncing.");
         merged.emplace(p->PasswordId, RecordJson(*p, m_strKey));
     }
-    Response remote = Request(m_WebDavOptions, L"GET", REMOTEFILE);
+    report(SyncStage::Downloading);
+    Response remote = Request(m_WebDavOptions, L"GET", REMOTEFILE, "", L"", control);
     if (remote.status != 200 && remote.status != 404)
         throw std::runtime_error("Cannot download remote sync file; no upload was attempted.");
+    report(SyncStage::Merging);
     if (remote.status == 200)
     {
         if (remote.etag.size() < 2 || remote.etag.front() != L'"' || remote.etag.back() != L'"' ||
@@ -330,6 +367,8 @@ bool SyncPassword::RunSync()
     Json document = {{"schema", 2}, {"time", static_cast<long long>(time(nullptr))}, {"data", Json::array()}};
     for (auto &entry : merged)
     {
+        if (control)
+            control->Check();
         auto &j = entry.second;
         auto p = std::make_shared<PasswordColumnInfo>();
         p->PasswordId = entry.first;
@@ -345,6 +384,7 @@ bool SyncPassword::RunSync()
         document["data"].push_back(j);
     }
     std::string encrypted = "PMS2:" + EncryptData(m_WebDavOptions.at("webdav_password"), document.dump());
+    report(SyncStage::BackingUp);
     const std::string dbPath = AppDataPath("PasswordDB.db"),
                       backup = AppDataPath("PasswordDB.db.pre-sync.bak");
     // SQLite backup includes committed pages consistently, even if journaling is enabled.
@@ -359,19 +399,24 @@ bool SyncPassword::RunSync()
         throw std::runtime_error("Cannot save encrypted sync snapshot.");
     if (remote.status == 404)
     {
-        auto directory = Request(m_WebDavOptions, L"MKCOL", "Password/");
+        auto directory = Request(m_WebDavOptions, L"MKCOL", "Password/", "", L"", control);
         if (directory.status != 201 && directory.status != 405)
             throw std::runtime_error("Cannot create WebDAV sync directory.");
     }
+    report(SyncStage::Uploading);
     auto uploaded =
         Request(m_WebDavOptions, L"PUT", REMOTEFILE, encrypted,
-                remote.status == 404 ? L"If-None-Match: *\r\n" : L"If-Match: " + remote.etag + L"\r\n");
+                remote.status == 404 ? L"If-None-Match: *\r\n" : L"If-Match: " + remote.etag + L"\r\n", control);
     if (uploaded.status == 412)
         throw std::runtime_error("Remote data changed during sync. Retry to merge the latest changes.");
     if (uploaded.status < 200 || uploaded.status >= 300)
         throw std::runtime_error("Remote upload failed; local database was not changed.");
-    db.ApplySync(records);
-    db.SetSyncTimeInfo(static_cast<unsigned int>(time(nullptr)));
+    report(SyncStage::Applying);
+    m_localChangesPending = db.ApplySyncIfUnchanged(records, local, static_cast<unsigned int>(time(nullptr)));
+    m_localApplied = true;
+    // Finish this short local commit/snapshot sequence even if exit was requested.
+    if (progress)
+        progress(SyncStage::SavingSnapshot);
     if (!WriteStringToFile(AppDataPath(SYNCDATAFILE).c_str(), encrypted))
         throw std::runtime_error("Sync completed, but the local encrypted snapshot could not be saved.");
     return true;

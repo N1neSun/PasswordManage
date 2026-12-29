@@ -20,6 +20,7 @@ CSetInfo::CSetInfo(PasswordColumnInfo* info) : CDialogEx(CSetInfo::IDD)
 		return;
 	if (info->id == -1)
 		return;
+	m_originalModifiedAt = info->ModifiedAt;
 	m_strPasswordID = info->PasswordId.c_str();
 	m_strName = info->Name.c_str();
 	m_strUsername = info->Username.c_str();
@@ -144,7 +145,7 @@ void CSetInfo::OnOK()
 	}
 	if (SqliteDatabase::GetDBController().IsExist(m_strPasswordID.GetBuffer()))
 	{
-		SqliteDatabase::GetDBController().UpdateControlInfo(m_PasswordInfo);
+		SqliteDatabase::GetDBController().UpdateControlInfo(m_PasswordInfo, false, m_originalModifiedAt);
 	}
 	else
 	{

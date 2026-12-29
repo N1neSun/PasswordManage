@@ -47,6 +47,8 @@ protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
 	virtual BOOL OnInitDialog();
 	virtual void OnOK();
+	afx_msg void OnDestroy();
+	afx_msg LRESULT OnSyncState(WPARAM, LPARAM);
 
 	DECLARE_MESSAGE_MAP()
 public:

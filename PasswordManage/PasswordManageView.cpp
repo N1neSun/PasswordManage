@@ -44,6 +44,8 @@ CPasswordManageView::CPasswordManageView() noexcept
 
 CPasswordManageView::~CPasswordManageView()
 {
+	if (g_pTabView == this)
+		g_pTabView = nullptr;
 }
 
 BOOL CPasswordManageView::PreCreateWindow(CREATESTRUCT& cs)

@@ -43,17 +43,22 @@ class SqliteDatabase
 {
   protected:
     SqliteDatabase();
-    virtual ~SqliteDatabase();
+    explicit SqliteDatabase(const std::string& existingPath);
 
     bool InitDatabase();
 
   public:
+    virtual ~SqliteDatabase();
+    static std::unique_ptr<SqliteDatabase> OpenForSync();
+    bool ApplySyncIfUnchanged(const std::vector<std::shared_ptr<PasswordColumnInfo>>& records,
+                              const std::vector<std::shared_ptr<PasswordColumnInfo>>& baseline,
+                              unsigned int syncTime);
     void ApplySync(const std::vector<std::shared_ptr<PasswordColumnInfo>> &records);
     SqliteDatabase(const SqliteDatabase &) = delete;
     SqliteDatabase &operator=(const SqliteDatabase &) = delete;
     bool InsertPasswordInfo(PasswordColumnInfo &info, bool fromSync = false);
 
-    bool UpdateControlInfo(PasswordColumnInfo &info, bool fromSync = false);
+    bool UpdateControlInfo(PasswordColumnInfo &info, bool fromSync = false, long long expectedModifiedAt = -1);
 
     bool UpdateControlInfoForXshell(PasswordColumnInfo &info);
 

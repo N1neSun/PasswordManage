@@ -11,6 +11,7 @@
 <ItemGroup><ClCompile Include="CoreTests.cpp" />
 <ClCompile Include="..\PasswordManage\util.cpp" />
 <ClCompile Include="..\PasswordManage\SqliteDatabase.cpp" />
+<ClCompile Include="..\PasswordManage\BackgroundSync.cpp" />
 <ClCompile Include="..\PasswordManage\PasswordSearch.cpp" />
 <ClCompile Include="..\PasswordManage\common\hash\hash.cpp" />
 <ClCompile Include="..\PasswordManage\common\Sqlite3\sqlite3.c" />

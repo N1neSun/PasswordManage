@@ -11,6 +11,7 @@
 #include "CSetRandomPasswordDlg.h"
 
 #include "MainFrm.h"
+#include <afxpriv.h>
 #include "CSearchDlg.h"
 #include "SyncPassword.h"
 #include "CPasswordView.h"
@@ -30,6 +31,10 @@ IMPLEMENT_DYNAMIC(CMainFrame, CMDIFrameWnd)
 BEGIN_MESSAGE_MAP(CMainFrame, CMDIFrameWnd)
 	ON_WM_CREATE()
 	ON_WM_TIMER()
+	ON_WM_CLOSE()
+	ON_MESSAGE(WM_SYNC_EVENT, &CMainFrame::OnSyncEvent)
+	ON_MESSAGE(WM_SETMESSAGESTRING, &CMainFrame::OnSetMessageString)
+	ON_UPDATE_COMMAND_UI(ID_INDICATOR_SYNC, &CMainFrame::OnUpdateSyncStatus)
 	ON_COMMAND(ID_EDIT_FIND, &CMainFrame::OnFind)
 	ON_UPDATE_COMMAND_UI(ID_EDIT_FIND, &CMainFrame::OnUpdateFind)
 	ON_COMMAND(ID_RANDPASSWORD, OnRandPassword)
@@ -39,7 +44,7 @@ END_MESSAGE_MAP()
 
 static UINT indicators[] =
 {
-	ID_SEPARATOR,           // 状态行指示器
+	ID_INDICATOR_SYNC,           // 状态行指示器
 	ID_INDICATOR_CAPS,
 	ID_INDICATOR_NUM,
 	ID_INDICATOR_SCRL,
@@ -78,6 +83,10 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 		return -1;      // 未能创建
 	}
 	m_wndStatusBar.SetIndicators(indicators, sizeof(indicators) / sizeof(UINT));
+	m_wndStatusBar.SetPaneInfo(0, ID_INDICATOR_SYNC, SBPS_STRETCH | SBPS_NOBORDERS, 0);
+	m_syncStatus.LoadString(IDS_SYNC_IDLE);
+	m_wndStatusBar.SetPaneText(0, m_syncStatus);
+	m_wndStatusBar.SetTipText(0, m_syncStatus);
 
 	// TODO: 如果不需要可停靠工具栏，则删除这三行
 	m_wndToolBar.EnableDocking(CBRS_ALIGN_ANY);
@@ -146,47 +155,6 @@ void CMainFrame::OnExportXshell()
 	exportxshell.DoModal();
 
 	});
-}
-void CMainFrame::OnTimer(UINT_PTR timerId)
-{
-    if (timerId != AutoSyncTimer)
-    {
-        CMDIFrameWnd::OnTimer(timerId);
-        return;
-    }
-    // A modal editor may still hold a record pointer; reload only after it closes.
-    if (!IsWindowEnabled() || m_autoSyncRunning || !g_pTabView ||
-        g_pTabView->GetTabControl().GetTabsNum() == 0)
-    {
-        SetTimer(AutoSyncTimer, 5000, nullptr);
-        return;
-    }
-    SetTimer(AutoSyncTimer, 5 * 60 * 1000, nullptr);
-    m_autoSyncRunning = true;
-    try
-    {
-        SyncPassword sync;
-        if (sync.m_bAutoSync)
-        {
-            CWaitCursor wait;
-            m_wndStatusBar.SetPaneText(0, "Syncing...");
-            sync.RunSync();
-            auto* view = DYNAMIC_DOWNCAST(CPasswordView, g_pTabView->GetTabControl().GetTabWnd(0));
-            if (view)
-            {
-                view->DeleteALLPasswordInfo();
-                view->LoadPasswordInfo();
-            }
-            m_wndStatusBar.SetPaneText(0, "Automatic sync completed.");
-        }
-    }
-    catch (const std::exception& error)
-    {
-        CString message("Automatic sync failed: ");
-        message += error.what();
-        m_wndStatusBar.SetPaneText(0, message);
-    }
-    m_autoSyncRunning = false;
 }
 void CMainFrame::OnFind()
 {

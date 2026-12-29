@@ -4,6 +4,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <filesystem>
+#include <atomic>
+#include <thread>
 #include "hash.h"
 #define PASSWORDMANAGE_TEST
 #include "../PasswordManage/SyncPassword.cpp"
@@ -86,6 +88,188 @@ void CheckPasswordSearch()
     Check(work->Name == "Work Mail" && work->Username == "Alice", "Search modified record contents");
 }
 
+struct TestSignal
+{
+    HANDLE value = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    TestSignal() { if (!value) throw std::runtime_error("Cannot create test event."); }
+    ~TestSignal() { CloseHandle(value); }
+    void Set() const { SetEvent(value); }
+    bool Wait(DWORD timeout = 10000) const { return WaitForSingleObject(value, timeout) == WAIT_OBJECT_0; }
+};
+
+SyncEvent WaitForBackground(BackgroundSync& worker)
+{
+    const ULONGLONG deadline = GetTickCount64() + 15000;
+    while (GetTickCount64() < deadline)
+    {
+        SyncEvent event;
+        if (worker.TakeEvent(event) && event.completed)
+        {
+            worker.JoinCompleted();
+            return event;
+        }
+        Sleep(2);
+    }
+    throw std::runtime_error("Background operation did not complete.");
+}
+
+void CheckBackgroundWorker()
+{
+    TestSignal entered, release;
+    BackgroundSync worker;
+    const auto caller = std::this_thread::get_id();
+    std::atomic<bool> differentThread{false};
+    Check(worker.Start([&](const std::shared_ptr<SyncControl>& control, const BackgroundSync::Progress& progress) {
+        differentThread = std::this_thread::get_id() != caller;
+        progress(SyncStage::Downloading);
+        entered.Set();
+        if (!release.Wait()) throw std::runtime_error("Test gate timed out.");
+        control->Check();
+        SyncEvent result;
+        result.stage = SyncStage::Succeeded;
+        return result;
+    }, {}), "Cannot start background worker");
+    Check(entered.Wait() && worker.IsRunning() && differentThread, "Sync did not move off the calling thread");
+    SyncEvent progress;
+    Check(worker.TakeEvent(progress) && !progress.completed && progress.stage == SyncStage::Downloading,
+          "Background progress was not delivered");
+    Check(!worker.Start([](const auto&, const auto&) { return SyncEvent{}; }, {}),
+          "Overlapping synchronization jobs were allowed");
+    release.Set();
+    auto completed = WaitForBackground(worker);
+    Check(completed.stage == SyncStage::Succeeded && !worker.IsRunning(), "Background completion failed");
+    Check(worker.Start([](const auto&, const auto&) -> SyncEvent {
+        throw std::runtime_error("simulated background failure");
+    }, {}), "Completed worker cannot be reused");
+    completed = WaitForBackground(worker);
+    Check(completed.stage == SyncStage::Failed && completed.error == "simulated background failure",
+          "Background failure was not reported");
+
+    TestSignal cancellable, interrupted;
+    std::atomic<int> interruptCalls{0};
+    Check(worker.Start([&](const std::shared_ptr<SyncControl>& control, const auto&) {
+        control->SetInterrupt([&]() { ++interruptCalls; interrupted.Set(); });
+        cancellable.Set();
+        if (!interrupted.Wait()) throw std::runtime_error("Cancellation did not interrupt the operation.");
+        control->ClearInterrupt();
+        control->Check();
+        return SyncEvent{};
+    }, {}), "Cannot start cancellable background operation");
+    Check(cancellable.Wait(), "Cancellable worker did not start");
+    worker.Cancel();
+    worker.Cancel();
+    completed = WaitForBackground(worker);
+    Check(completed.stage == SyncStage::Cancelled && interruptCalls == 1,
+          "Cancellation did not interrupt exactly once");
+    SyncControl preCancelled;
+    preCancelled.Cancel();
+    int lateInterrupt = 0;
+    preCancelled.SetInterrupt([&]() { ++lateInterrupt; });
+    preCancelled.ClearInterrupt();
+    Check(lateInterrupt == 1, "Cancellation race lost a newly registered request");
+    Reject([&]() { preCancelled.Check(); }, "Pre-cancelled task was allowed to continue");
+}
+
+void CheckConcurrentBackgroundSync(const std::string& key, const std::string& webdavPassword)
+{
+    auto& db = SqliteDatabase::GetDBController();
+    PasswordColumnInfo edit, deleted, unchanged;
+    edit.PasswordId = "background-edit";
+    edit.Name = "before local edit";
+    edit.Password = Stored(key, "background test secret");
+    db.InsertPasswordInfo(edit);
+    deleted = edit; deleted.PasswordId = "background-delete";
+    db.InsertPasswordInfo(deleted);
+    unchanged = edit; unchanged.PasswordId = "background-unchanged";
+    db.InsertPasswordInfo(unchanged);
+    std::vector<std::shared_ptr<PasswordColumnInfo>> baseline;
+    db.GetPasswordInfoList(baseline, true);
+    Json document = {{"schema", 2}, {"data", Json::array()}};
+    for (const auto& record : baseline)
+    {
+        auto json = RecordJson(*record, key);
+        if (record->PasswordId.compare(0, 11, "background-") == 0)
+        {
+            json["Name"] = "newer remote value";
+            json["ModifiedAt"] = record->ModifiedAt + 100000;
+        }
+        document["data"].push_back(json);
+    }
+    auto remoteOnly = RecordJson(unchanged, key);
+    remoteOnly["PasswordId"] = "background-remote-only";
+    document["data"].push_back(remoteOnly);
+    const auto incomingEditTime = edit.ModifiedAt + 100000;
+    std::string serverBody = "PMS2:" + EncryptData(webdavPassword, document.dump());
+    TestSignal downloading, continueDownload;
+    BackgroundSync worker;
+    requestOverride = [&](const wchar_t* method, const std::string&, const std::string& body,
+                          const std::wstring&) {
+        if (std::wstring(method) == L"GET")
+        {
+            downloading.Set();
+            if (!continueDownload.Wait()) throw std::runtime_error("Simulated slow GET timed out.");
+            return Response{200, serverBody, L"\"background-etag\""};
+        }
+        serverBody = body;
+        return Response{204, "", L""};
+    };
+    auto run = [&](const std::shared_ptr<SyncControl>& control, const BackgroundSync::Progress& progress) {
+        SyncPassword sync({{"webdav_hostname", "https://example.invalid/"}, {"webdav_username", "test"},
+                           {"webdav_password", webdavPassword}}, 0, key);
+        sync.RunSync(control, progress);
+        SyncEvent result;
+        result.stage = sync.HasPendingLocalChanges() ? SyncStage::LocalChangesPending : SyncStage::Succeeded;
+        result.refreshViews = sync.LocalDatabaseChanged();
+        return result;
+    };
+    Check(worker.Start(run, {}), "Cannot start production sync in the background");
+    Check(downloading.Wait(), "Background sync never reached the simulated network wait");
+    edit.Name = "edited while downloading";
+    db.UpdateControlInfo(edit);
+    db.RemovePasswordInfo(deleted);
+    auto inserted = edit;
+    inserted.PasswordId = "background-new-local";
+    inserted.Name = "created while downloading";
+    db.InsertPasswordInfo(inserted);
+    PasswordColumnInfo read;
+    Check(db.GetPasswordInfo(read, edit.PasswordId) && read.Name == edit.Name,
+          "UI database connection could not work during a network wait");
+    continueDownload.Set();
+    auto result = WaitForBackground(worker);
+    Check(result.stage == SyncStage::LocalChangesPending && result.refreshViews,
+          "Concurrent local edits were not reported as pending");
+    Check(db.GetPasswordInfo(read, edit.PasswordId) && read.Name == edit.Name &&
+              read.ModifiedAt > incomingEditTime,
+          "Background sync overwrote or failed to preserve the local edit version");
+    Reject([&]() { db.UpdateControlInfo(edit, false, edit.ModifiedAt); },
+           "Stale detail dialog could overwrite a synchronization update");
+    Check(db.GetPasswordInfo(read, deleted.PasswordId) && read.Isdelete == 1,
+          "Background sync resurrected a concurrently deleted record");
+    Check(db.GetPasswordInfo(read, inserted.PasswordId) && read.Name == inserted.Name,
+          "Background sync lost a concurrent insertion");
+    Check(db.GetPasswordInfo(read, unchanged.PasswordId) && read.Name == "newer remote value",
+          "Unchanged local record did not receive the remote edit");
+    Check(db.IsExist("background-remote-only"), "Remote-only background record was not imported");
+    Check(worker.Start(run, {}), "Cannot run follow-up synchronization");
+    result = WaitForBackground(worker);
+    Check(result.stage == SyncStage::Succeeded, "Follow-up sync did not finish cleanly");
+    auto uploaded = ParseRecords(DecryptAuthenticated(webdavPassword, serverBody.substr(5)));
+    Check(uploaded.at(edit.PasswordId)["Name"] == "edited while downloading" &&
+              uploaded.at(deleted.PasswordId)["Isdelete"] == 1 && uploaded.count(inserted.PasswordId) == 1,
+          "Next synchronization did not upload the preserved local modifications");
+    auto cancelled = std::make_shared<SyncControl>();
+    cancelled->Cancel();
+    int networkCalls = 0;
+    requestOverride = [&](const wchar_t*, const std::string&, const std::string&, const std::wstring&) {
+        ++networkCalls;
+        return Response{};
+    };
+    SyncPassword stopped({{"webdav_password", webdavPassword}}, 0, key);
+    Reject([&]() { stopped.RunSync(cancelled); }, "Cancelled sync was allowed to start");
+    Check(networkCalls == 0, "Cancelled sync still performed a network operation");
+    requestOverride = {};
+}
+
 int main()
 {
     if (!AfxWinInit(GetModuleHandle(nullptr), nullptr, GetCommandLine(), 0))
@@ -99,6 +283,7 @@ int main()
                     "Use a fresh isolated test output directory; refusing to touch existing data.");
         SetCurrentDirectoryA(std::filesystem::path(AppDataPath("unused")).parent_path().string().c_str());
         CheckPasswordSearch();
+        CheckBackgroundWorker();
         Check(GenerateEncryptionKey().size() == 64, "Master encryption key length");
         const std::string key(32, 'k');
         const std::string chineseSettings = "\xd6\xd0\xce\xc4";
@@ -397,6 +582,7 @@ int main()
         Check(legacyRecords.at("legacy")["Password"] == "old password" &&
                   legacyRecords.at("legacy")["ModifiedAt"] == 123000,
               "Legacy sync padding/time conversion");
+        CheckConcurrentBackgroundSync(key, webdavPassword);
         requestOverride = {};
         Reject(
             [&] {

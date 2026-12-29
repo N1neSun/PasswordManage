@@ -45,6 +45,7 @@ private:
 	CString m_strNotes;
 	CString m_strGroup;
 	PasswordColumnInfo m_PasswordInfo;
+	long long m_originalModifiedAt = -1;
 
 
 protected:

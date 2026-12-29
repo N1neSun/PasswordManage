@@ -3,6 +3,11 @@
 //
 
 #pragma once
+#include "BackgroundSync.h"
+#include <map>
+
+constexpr UINT WM_SYNC_EVENT = WM_APP + 0x141;
+constexpr UINT WM_SYNC_STATE = WM_APP + 0x142;
 
 #define CMDIFrameWnd CMDIFrameWndEx
 
@@ -25,6 +30,10 @@ public:
 	// й╣ож
 public:
 	virtual ~CMainFrame();
+	bool StartManualSync(std::map<std::string, std::string> options, const std::string& key, bool testOnly = false);
+	bool IsSyncRunning() const { return m_syncWorker.IsRunning(); }
+	void AttachSyncDialog(HWND window);
+	void DetachSyncDialog(HWND window);
 #ifdef _DEBUG
 	virtual void AssertValid() const;
 	virtual void Dump(CDumpContext& dc) const;
@@ -45,7 +54,19 @@ protected:
 	CString m_searchKeyword;
 	afx_msg void OnExportXshell();
 	afx_msg void OnTimer(UINT_PTR timerId);
-	bool m_autoSyncRunning = false;
+	bool StartBackgroundSync(bool automatic, std::map<std::string, std::string> options, const std::string& key, bool testOnly);
+    void SetSyncStatus(const SyncEvent& event);
+    void RefreshAfterSync();
+    void NotifySyncDialog();
+    afx_msg LRESULT OnSyncEvent(WPARAM, LPARAM);
+    afx_msg LRESULT OnSetMessageString(WPARAM, LPARAM);
+    afx_msg void OnUpdateSyncStatus(CCmdUI* command);
+    afx_msg void OnClose();
+    BackgroundSync m_syncWorker;
+    CString m_syncStatus;
+    HWND m_syncDialogWindow = nullptr;
+    bool m_closing = false;
+    bool m_refreshPending = false;
 	DECLARE_MESSAGE_MAP()
 
 };

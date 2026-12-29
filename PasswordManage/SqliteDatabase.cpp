@@ -4,6 +4,7 @@
 #include <chrono>
 #include <stdexcept>
 #include <limits>
+#include <map>
 
 namespace
 {
@@ -40,12 +41,29 @@ void BindRecord(SQLite::Statement &q, const PasswordColumnInfo &p)
     q.bind(8, p.Isdelete);
     q.bind(9, p.ModifiedAt);
 }
+bool SameRecord(const PasswordColumnInfo& left, const PasswordColumnInfo& right)
+{
+    return left.PasswordId == right.PasswordId && left.ModifiedAt == right.ModifiedAt &&
+           left.Name == right.Name && left.Username == right.Username && left.Password == right.Password &&
+           left.Url == right.Url && left.Notes == right.Notes && left.GroupName == right.GroupName &&
+           left.Isdelete == right.Isdelete;
+}
 } // namespace
 SqliteDatabase::SqliteDatabase()
 {
     InitDatabase();
 }
 SqliteDatabase::~SqliteDatabase() = default;
+SqliteDatabase::SqliteDatabase(const std::string& existingPath)
+    : db(std::make_unique<SQLite::Database>(existingPath, SQLite::OPEN_READWRITE))
+{
+    db->setBusyTimeout(5000);
+}
+std::unique_ptr<SqliteDatabase> SqliteDatabase::OpenForSync()
+{
+    // Schema initialization happens on the UI thread before a sync can start.
+    return std::unique_ptr<SqliteDatabase>(new SqliteDatabase(AppDataPath("PasswordDB.db")));
+}
 bool SqliteDatabase::InitDatabase()
 {
     const std::string databasePath = AppDataPath("PasswordDB.db");
@@ -130,21 +148,24 @@ bool SqliteDatabase::InsertPasswordInfo(PasswordColumnInfo &p, bool fromSync)
     q.exec();
     return true;
 }
-bool SqliteDatabase::UpdateControlInfo(PasswordColumnInfo &p, bool fromSync)
+bool SqliteDatabase::UpdateControlInfo(PasswordColumnInfo &p, bool fromSync, long long expectedModifiedAt)
 {
     if (!fromSync)
     {
         PasswordColumnInfo old;
         if (!GetPasswordInfo(old, p.PasswordId))
             throw std::runtime_error("Password record no longer exists.");
+        if (expectedModifiedAt >= 0 && old.ModifiedAt != expectedModifiedAt)
+            throw std::runtime_error("This record changed during synchronization. Reopen it before saving.");
         if (old.ModifiedAt == (std::numeric_limits<long long>::max)())
             throw std::runtime_error("Record timestamp cannot be advanced.");
         p.ModifiedAt = (std::max)(Now(), old.ModifiedAt + 1);
     }
     SQLite::Statement q(*db, "UPDATE PasswordInfo SET "
                              "Name=?2,Username=?3,Password=?4,Url=?5,Notes=?6,GroupName=?7,Isdelete=?8,"
-                             "ModifiedAt=?9 WHERE PasswordId=?1");
+                             "ModifiedAt=?9 WHERE PasswordId=?1 AND (?10<0 OR ModifiedAt=?10)");
     BindRecord(q, p);
+    q.bind(10, expectedModifiedAt);
     if (q.exec() != 1)
         throw std::runtime_error("Expected exactly one password record to update.");
     return true;
@@ -237,6 +258,59 @@ void SqliteDatabase::ApplySync(const std::vector<std::shared_ptr<PasswordColumnI
             InsertPasswordInfo(*p, true);
     }
     transaction.commit();
+}
+bool SqliteDatabase::ApplySyncIfUnchanged(
+    const std::vector<std::shared_ptr<PasswordColumnInfo>>& records,
+    const std::vector<std::shared_ptr<PasswordColumnInfo>>& baseline, unsigned int syncTime)
+{
+    SQLite::Transaction transaction(*db);
+    std::vector<std::shared_ptr<PasswordColumnInfo>> current;
+    GetPasswordInfoList(current, true);
+    std::map<std::string, std::shared_ptr<PasswordColumnInfo>> before, now;
+    for (const auto& record : baseline)
+        before.emplace(record->PasswordId, record);
+    for (const auto& record : current)
+        now.emplace(record->PasswordId, record);
+    bool pending = before.size() != now.size();
+    for (const auto& entry : before)
+    {
+        const auto found = now.find(entry.first);
+        if (found == now.end() || !SameRecord(*entry.second, *found->second))
+            pending = true;
+    }
+    for (const auto& record : records)
+    {
+        const auto original = before.find(record->PasswordId), latest = now.find(record->PasswordId);
+        auto retainLocal = [&]() {
+            if (latest != now.end() && latest->second->ModifiedAt <= record->ModifiedAt)
+            {
+                if (record->ModifiedAt == (std::numeric_limits<long long>::max)())
+                    throw std::runtime_error("Cannot preserve a local edit beyond the remote timestamp.");
+                auto preserved = *latest->second;
+                preserved.ModifiedAt = record->ModifiedAt + 1;
+                UpdateControlInfo(preserved, true);
+            }
+        };
+        if (original != before.end())
+        {
+            if (latest == now.end() || !SameRecord(*original->second, *latest->second))
+            {
+                retainLocal();
+                continue;
+            }
+            UpdateControlInfo(*record, true);
+        }
+        else if (latest == now.end())
+            InsertPasswordInfo(*record, true);
+        else
+        {
+            pending = true;
+            retainLocal();
+        }
+    }
+    SetSyncTimeInfo(syncTime);
+    transaction.commit();
+    return pending;
 }
 bool SqliteDatabase::GetVersionInfo(std::string &version)
 {

@@ -24,6 +24,24 @@
 #define IDS_SEARCH_NOTES                 152
 #define IDS_SEARCH_RESULT_COUNT         153
 #define IDS_SEARCH_RECORD_GONE          154
+#define ID_INDICATOR_SYNC               155
+#define IDS_SYNC_IDLE                   156
+#define IDS_SYNC_LOADING                157
+#define IDS_SYNC_TESTING                158
+#define IDS_SYNC_DOWNLOADING            159
+#define IDS_SYNC_MERGING                160
+#define IDS_SYNC_BACKING_UP             161
+#define IDS_SYNC_UPLOADING              162
+#define IDS_SYNC_APPLYING               163
+#define IDS_SYNC_SNAPSHOT               164
+#define IDS_SYNC_SUCCEEDED              165
+#define IDS_SYNC_FAILED                 166
+#define IDS_SYNC_CANCELLED              167
+#define IDS_SYNC_DISABLED               168
+#define IDS_SYNC_NOT_CONFIGURED         169
+#define IDS_SYNC_CONNECTION_OK          170
+#define IDS_SYNC_LOCAL_PENDING          171
+#define IDS_SYNC_CLOSING                172
 #define IDC_EDIT_NAME                   1006
 #define IDC_EDIT_USERNAME               1007
 #define IDC_EDIT_PASSWORD               1008
@@ -87,7 +105,7 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        155
+#define _APS_NEXT_RESOURCE_VALUE        173
 #define _APS_NEXT_COMMAND_VALUE         32787
 #define _APS_NEXT_CONTROL_VALUE         1048
 #define _APS_NEXT_SYMED_VALUE           101
