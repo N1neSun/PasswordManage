@@ -16,7 +16,8 @@ IMPLEMENT_DYNAMIC(CSetSysnc, CDialogEx)
 CSetSysnc::CSetSysnc() : CDialogEx(CSetSysnc::IDD)
 {
 	CPasswordManageApp* pApp = (CPasswordManageApp*)AfxGetApp();
-	m_strAppKey = pApp->m_strKey.substr(7);
+	m_strAppKey = pApp->m_strKey.substr(strlen(SIGN));
+	m_bAutoSync = FALSE;
 	if (!SqliteDatabase::GetDBController().SyncInfoIsExist())
 	{
 		SqliteDatabase::GetDBController().InitSyncInfo();
@@ -55,162 +56,96 @@ END_MESSAGE_MAP()
 
 BOOL CSetSysnc::OnInitDialog()
 {
-	CDialogEx::OnInitDialog();
-	UpdateData(TRUE);
-	TCHAR szConfigFile[MAX_PATH] = { 0 };
-	GetModuleFileName(NULL, szConfigFile, MAX_PATH);
-	PathRemoveFileSpec(szConfigFile);
-	PathAppend(szConfigFile, SYNCONFIG_FILE);
-	if (!PathFileExists(szConfigFile))
-		return TRUE;
-	std::string strTmpConfig;
-	if (!ReadFileToString(szConfigFile, strTmpConfig))
-		return FALSE;
-	CJson jsFirmware;
-	jsFirmware.Parse(strTmpConfig.c_str());
-	m_strWebDavUrl = jsFirmware.GetStringValue(WEBDAVURL).c_str();
-	m_strWebDavUser = jsFirmware.GetStringValue(WEBDAVUSER).c_str();
-	m_strWebDavPassword = aes_256_cbc_decode(m_strAppKey, base64_decode(jsFirmware.GetStringValue(WEBDAVPASSWORD))).c_str();
-	if (jsFirmware.GetIntValue(AUTOSYSNC))
-	{
-		m_bAutoSync = TRUE;
-		m_CheckAutoButton.SetCheck(TRUE);
-	}
-	UpdateData(FALSE);
-	return TRUE;
+    try
+    {
+        CDialogEx::OnInitDialog();
+        auto* type = static_cast<CComboBox*>(GetDlgItem(IDC_COMBO_SYNC_TYPE));
+        type->ResetContent();
+        type->AddString("WebDAV");
+        type->SetCurSel(0);
+        SyncPassword settings({}, 0, m_strAppKey);
+        if (settings.ReadSysncConfig())
+        {
+            m_strWebDavUrl = settings.m_WebDavOptions.at("webdav_hostname").c_str();
+            m_strWebDavUser = settings.m_WebDavOptions.at("webdav_username").c_str();
+            m_strWebDavPassword = settings.m_WebDavOptions.at("webdav_password").c_str();
+            m_bAutoSync = settings.m_bAutoSync;
+            m_CheckAutoButton.SetCheck(m_bAutoSync ? BST_CHECKED : BST_UNCHECKED);
+            UpdateData(FALSE);
+        }
+        return TRUE;
+    }
+    catch (const std::exception& error)
+    {
+        ::MessageBoxA(m_hWnd, error.what(), "PasswordManage", MB_OK | MB_ICONERROR);
+        EndDialog(IDCANCEL);
+        return FALSE;
+    }
 }
 
-void CSetSysnc::OnBnClickedButtonTesturl()
+void CSetSysnc::OnBnClickedButtonTesturl() {
+	RunWithErrorDialog([&]() {
+
+    if(!UpdateData(TRUE)) return;
+    std::map<std::string,std::string> options={{"webdav_hostname",m_strWebDavUrl.GetString()},{"webdav_username",m_strWebDavUser.GetString()},{"webdav_password",m_strWebDavPassword.GetString()}};
+    SyncPassword sync(options,0,m_strAppKey);
+    AfxMessageBox(sync.TestConnection()?"Connection successful.":"Connection failed.");
+
+	});
+}
+
+
+bool CSetSysnc::SaveSettings()
 {
-	UpdateData(TRUE);
-	m_WebDavOptions =
-	{
-	  {"webdav_hostname", m_strWebDavUrl.GetBuffer()},
-	  {"webdav_username", m_strWebDavUser.GetBuffer()},
-	  {"webdav_password", m_strWebDavPassword.GetBuffer()}
-	};
-	std::unique_ptr<WebDAV::Client> client{ new WebDAV::Client{ m_WebDavOptions } };
-
-	bool check_connection = client->check();
-	if (check_connection)
-	{
-		AfxMessageBox("配置测试成功!");
-	}
-	else {
-		AfxMessageBox("配置测试失败!");
-	}
-	UpdateData(FALSE);
+    if (!UpdateData(TRUE))
+        return false;
+    if (m_strWebDavUrl.IsEmpty() || m_strWebDavUser.IsEmpty() || m_strWebDavPassword.IsEmpty())
+    {
+        AfxMessageBox("Complete the WebDAV settings first.");
+        return false;
+    }
+    std::map<std::string, std::string> options = {
+        {"webdav_hostname", m_strWebDavUrl.GetString()},
+        {"webdav_username", m_strWebDavUser.GetString()},
+        {"webdav_password", m_strWebDavPassword.GetString()}};
+    m_bAutoSync = m_CheckAutoButton.GetCheck() == BST_CHECKED;
+    SyncPassword settings(options, m_bAutoSync, m_strAppKey);
+    settings.SaveConfig();
+    return true;
 }
 
+void CSetSysnc::OnOK()
+{
+    RunWithErrorDialog([&]() {
+        if (SaveSettings())
+            EndDialog(IDOK);
+    });
+}
 
 void CSetSysnc::OnBnClickedButtonApply()
 {
-	UpdateData(TRUE);
-	TCHAR szConfigFile[MAX_PATH] = { 0 };
-	GetModuleFileName(NULL, szConfigFile, MAX_PATH);
-	PathRemoveFileSpec(szConfigFile);
-	PathAppend(szConfigFile, SYNCONFIG_FILE);
-	CJson jsFirmware;
-	jsFirmware.AddValue(WEBDAVURL, m_strWebDavUrl);
-	jsFirmware.AddValue(WEBDAVUSER, m_strWebDavUser);
-	std::string strTmpPassword = aes_256_cbc_encode(m_strAppKey, m_strWebDavPassword.GetBuffer()).c_str();
-	jsFirmware.AddValue(WEBDAVPASSWORD, base64_encode(strTmpPassword.c_str(), strTmpPassword.length()).c_str());
-	
-	if (m_CheckAutoButton.GetCheck())
-	{
-		m_bAutoSync = TRUE;
-		jsFirmware.AddValue(AUTOSYSNC, TRUE);
-	}
-	else
-	{
-		m_bAutoSync = FALSE;
-		jsFirmware.AddValue(AUTOSYSNC, FALSE);
-	}
-	if (!WriteStringToFile(szConfigFile, jsFirmware.FastWrite()))
-	{
-		AfxMessageBox(_T("保存失败!"));
-		return;
-	}
-	AfxMessageBox(_T("保存成功!"));
-	//this->EndDialog(0);
+    RunWithErrorDialog([&]() {
+        if (SaveSettings())
+            AfxMessageBox("Settings saved.");
+    });
 }
 
+void CSetSysnc::OnBnClickedButtonSysnc() {
+	RunWithErrorDialog([&]() {
 
-void CSetSysnc::OnBnClickedButtonSysnc()
-{
-	// TODO: 在此添加控件通知处理程序代码
-	UpdateData(TRUE);
-	TCHAR szSyncLocalFile[MAX_PATH] = { 0 };
-	GetModuleFileName(NULL, szSyncLocalFile, MAX_PATH);
-	PathRemoveFileSpec(szSyncLocalFile);
-	PathAppend(szSyncLocalFile, SYNCDATAFILE);
+    if(!UpdateData(TRUE)) return;
+    if(m_strWebDavUrl.IsEmpty() || m_strWebDavUser.IsEmpty() || m_strWebDavPassword.IsEmpty()) { AfxMessageBox("Complete the WebDAV settings first."); return; }
+    std::map<std::string,std::string> options={{"webdav_hostname",m_strWebDavUrl.GetString()},{"webdav_username",m_strWebDavUser.GetString()},{"webdav_password",m_strWebDavPassword.GetString()}};
+    SyncPassword sync(options,m_CheckAutoButton.GetCheck(),m_strAppKey);
+    CWaitCursor wait;
+    m_SysncButton.EnableWindow(FALSE);
+    try { sync.RunSync(); } catch(...) { m_SysncButton.EnableWindow(TRUE); throw; }
+    m_SysncButton.EnableWindow(TRUE);
+    if(g_pTabView->GetTabControl().GetTabsNum()>0) {
+        auto* view=DYNAMIC_DOWNCAST(CPasswordView,g_pTabView->GetTabControl().GetTabWnd(0));
+        if(view) { view->DeleteALLPasswordInfo(); view->LoadPasswordInfo(); }
+    }
+    AfxMessageBox("Sync completed.");
 
-	if (!(m_strWebDavUrl && m_strWebDavUser && m_strWebDavPassword))
-	{
-		AfxMessageBox("未进行配置，请配置同步！");
-	}
-	if (m_WebDavOptions.empty())
-	{
-		m_WebDavOptions =
-		{
-		  {"webdav_hostname", m_strWebDavUrl.GetBuffer()},
-		  {"webdav_username", m_strWebDavUser.GetBuffer()},
-		  {"webdav_password", m_strWebDavPassword.GetBuffer()}
-		};
-	}
-	if (m_CheckAutoButton.GetCheck())
-	{
-		m_bAutoSync = TRUE;
-	}
-	else
-	{
-		m_bAutoSync = FALSE;
-	}
-	SyncPassword sync(m_WebDavOptions, m_bAutoSync, m_strAppKey);
-	do 
-	{
-		if (!sync.SqliteToJsonFile(true))
-		{
-			AfxMessageBox("本地文件同步出错！");
-			return;
-		}
-		int bRet = sync.DownloadRemoteJsonData();
-		if (bRet == -1)
-		{
-			AfxMessageBox("远端文件同步出错！");
-			return;
-		}
-		if (bRet == 2)
-		{
-			std::unique_ptr<WebDAV::Client> client{ new WebDAV::Client{ m_WebDavOptions } };
-			if (!client->upload(REMOTEFILE, szSyncLocalFile))
-			{
-				AfxMessageBox("同步远端文件出错！");
-				return;
-			}
-			AfxMessageBox("同步成功！");
-			return;
-		}
-		if (!sync.SyncJsonFile())
-		{
-			AfxMessageBox("对比文件同步出错！");
-			return;
-		}
-		if (!sync.SqliteToJsonFile(false))
-		{
-			AfxMessageBox("本地文件同步出错！");
-			return;
-		}
-		std::unique_ptr<WebDAV::Client> client{ new WebDAV::Client{ m_WebDavOptions } };
-		if (!client->upload(REMOTEFILE, szSyncLocalFile))
-		{
-			AfxMessageBox("向远端文件同步出错！");
-			return;
-		}
-	} while (FALSE);
-
-	CPasswordView* pView = DYNAMIC_DOWNCAST(CPasswordView, g_pTabView->GetTabControl().GetTabWnd(0));
-	pView->DeleteALLPasswordInfo();
-	pView->LoadPasswordInfo();
-	AfxMessageBox("同步成功！");
+	});
 }

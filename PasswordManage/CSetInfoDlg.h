@@ -2,6 +2,7 @@
 
 #include "resource.h"
 #include "afxdialogex.h"
+#include <afxcmn.h>
 #include "SqliteDatabase.h"
 
 
@@ -27,6 +28,9 @@ public:
 #endif
 
 private:
+	CButton m_RandPassButton;
+	CToolTipCtrl m_RandPassToolTip;
+	HICON m_RandPassIcon = nullptr;
 	CEdit m_NameEdit;
 	CEdit m_UsernameEdit;
 	CEdit m_PasswordEdit;

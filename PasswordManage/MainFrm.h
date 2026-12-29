@@ -40,7 +40,12 @@ protected:
 	afx_msg int OnCreate(LPCREATESTRUCT lpCreateStruct);
 	afx_msg void OnRandPassword();
 	afx_msg void OnSyncSettings();
+	afx_msg void OnFind();
+	afx_msg void OnUpdateFind(CCmdUI* command);
+	CString m_searchKeyword;
 	afx_msg void OnExportXshell();
+	afx_msg void OnTimer(UINT_PTR timerId);
+	bool m_autoSyncRunning = false;
 	DECLARE_MESSAGE_MAP()
 
 };

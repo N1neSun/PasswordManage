@@ -1,620 +1,285 @@
 #include "SqliteDatabase.h"
-#include <atlstr.h>
 #include "util.h"
+#include "SQLiteCpp/Backup.h"
+#include <chrono>
+#include <stdexcept>
+#include <limits>
 
-#define DATABASE "PasswordDB.db"
-#define MASTER_TABLE "PasswordInfo"
-#define VERSION_TABLE "VerisonInfo"
-
-static struct TableColumnInfo PASSWORD_TABLE_COLUMNS[] = {
-	{"id", "INTEGER", "NOT NULL PRIMARY KEY autoincrement"},
-	{"PasswordId", "varchar(512)", "NOT NULL"},
-	{"Name", "varchar(512)", "NOT NULL"},
-	{"Username", "varchar(512)", "NOT NULL"},
-	{"Password", "varchar(512)", "NOT NULL"},
-	{"Url", "varchar(512)", ""},
-	{"Notes", "text", ""},
-	{"Isdelete", "int", ""},
-	{"GroupName", "varchar(512)", ""}
-};
-static int PASSWORD_TABLE_COLUMNS_NUM = sizeof(PASSWORD_TABLE_COLUMNS) / sizeof(PASSWORD_TABLE_COLUMNS[0]);
-
-static struct TableColumnInfo VERSION_TABLE_COLUMNS[] ={
-	{"version", "varchar(512)", "NOT NULL"},
-	{"synctime", "integer", ""}
-};
-static int VERSION_TABLE_COLUMNS_NUM = sizeof(VERSION_TABLE_COLUMNS) / sizeof(VERSION_TABLE_COLUMNS[0]);
-
+namespace
+{
+long long Now()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+std::shared_ptr<PasswordColumnInfo> ReadRow(SQLite::Statement &q)
+{
+    auto p = std::make_shared<PasswordColumnInfo>();
+    p->id = q.getColumn("id").getInt();
+    p->PasswordId = q.getColumn("PasswordId").getString();
+    p->Name = q.getColumn("Name").getString();
+    p->Username = q.getColumn("Username").getString();
+    p->Password = q.getColumn("Password").getString();
+    p->Url = q.getColumn("Url").getString();
+    p->Notes = q.getColumn("Notes").getString();
+    p->GroupName = q.getColumn("GroupName").getString();
+    p->Isdelete = q.getColumn("Isdelete").getInt();
+    p->ModifiedAt = q.getColumn("ModifiedAt").getInt64();
+    return p;
+}
+void BindRecord(SQLite::Statement &q, const PasswordColumnInfo &p)
+{
+    q.bind(1, p.PasswordId);
+    q.bind(2, p.Name);
+    q.bind(3, p.Username);
+    q.bind(4, p.Password);
+    q.bind(5, p.Url);
+    q.bind(6, p.Notes);
+    q.bind(7, p.GroupName);
+    q.bind(8, p.Isdelete);
+    q.bind(9, p.ModifiedAt);
+}
+} // namespace
 SqliteDatabase::SqliteDatabase()
 {
-	db = NULL;
-	InitDatabase();
+    InitDatabase();
 }
-
-SqliteDatabase::~SqliteDatabase()
-{
-	if (db)
-		delete db;
-}
-
-static void MakeCreateTableSQL(CStringA& sql, const char* tableName, const TableColumnInfo columns[], int columnsLen)
-{
-	sql.Empty();
-
-	sql = "CREATE TABLE IF NOT EXISTS ";
-	sql += tableName;
-	sql += "(";
-	for (int i = 0; i < columnsLen; i++)
-	{
-		if (i > 0)
-			sql += ",";
-
-		sql += columns[i].name.c_str();
-		sql += " ";
-		sql += columns[i].type.c_str();
-		sql += " ";
-		sql += columns[i].attribute.c_str();
-	}
-	sql += ")";
-}
-
+SqliteDatabase::~SqliteDatabase() = default;
 bool SqliteDatabase::InitDatabase()
 {
-	// create db
-	try
-	{
-		db = new SQLite::Database(DATABASE, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		exit(0);
-	}
-
-	// create tables
-	CStringA createTableSQL;
-	MakeCreateTableSQL(createTableSQL, MASTER_TABLE, PASSWORD_TABLE_COLUMNS, PASSWORD_TABLE_COLUMNS_NUM);
-	SQLite::Statement doCreateTable(*db, createTableSQL.GetBuffer());
-	try
-	{
-		doCreateTable.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		exit(0);
-	}
-
-	CStringA createVersionTableSQL;
-	MakeCreateTableSQL(createVersionTableSQL, VERSION_TABLE, VERSION_TABLE_COLUMNS, VERSION_TABLE_COLUMNS_NUM);
-	SQLite::Statement doCreateVersionTable(*db, createVersionTableSQL.GetBuffer());
-	try
-	{
-		doCreateVersionTable.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		exit(0);
-	}
-
-	return true;
+    const std::string databasePath = AppDataPath("PasswordDB.db");
+    // Older builds used the working directory. Copy that database with SQLite,
+    // rather than silently starting an empty vault when launched from elsewhere.
+    if (GetFileAttributesA(databasePath.c_str()) == INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesA("PasswordDB.db") != INVALID_FILE_ATTRIBUTES)
+    {
+        SQLite::Database source("PasswordDB.db", SQLite::OPEN_READONLY);
+        SQLite::Database destination(databasePath, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+        SQLite::Backup snapshot(destination, source);
+        if (snapshot.executeStep() != SQLITE_DONE)
+            throw std::runtime_error("Cannot migrate the legacy database location.");
+    }
+    db = std::make_unique<SQLite::Database>(databasePath, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+    if (db->tableExists("PasswordInfo"))
+    {
+        bool needsMigration = true;
+        {
+            SQLite::Statement columns(*db, "PRAGMA table_info(PasswordInfo)");
+            while (columns.executeStep())
+                if (columns.getColumn("name").getString() == "ModifiedAt")
+                    needsMigration = false;
+        }
+        const std::string backupPath = AppDataPath("PasswordDB.db.pre-migration.bak");
+        if (needsMigration && GetFileAttributesA(backupPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            SQLite::Database destination(backupPath, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+            SQLite::Backup snapshot(destination, *db);
+            if (snapshot.executeStep() != SQLITE_DONE)
+                throw std::runtime_error("Cannot back up the database before migration.");
+        }
+    }
+    db->setBusyTimeout(5000);
+    SQLite::Transaction transaction(*db);
+    db->exec("CREATE TABLE IF NOT EXISTS PasswordInfo(id INTEGER PRIMARY KEY AUTOINCREMENT, PasswordId TEXT "
+             "NOT NULL, Name TEXT NOT NULL, Username TEXT NOT NULL, Password TEXT NOT NULL, Url TEXT, Notes "
+             "TEXT, Isdelete INTEGER DEFAULT 0, GroupName TEXT, ModifiedAt INTEGER NOT NULL DEFAULT 0)");
+    db->exec("CREATE TABLE IF NOT EXISTS VerisonInfo(version TEXT NOT NULL, synctime INTEGER)");
+    if (!db->tableExists("PasswordInfo"))
+        throw std::runtime_error("Cannot initialize password database.");
+    bool hasModified = false;
+    SQLite::Statement columns(*db, "PRAGMA table_info(PasswordInfo)");
+    while (columns.executeStep())
+        if (columns.getColumn("name").getString() == "ModifiedAt")
+            hasModified = true;
+    if (!hasModified)
+    {
+        db->exec("ALTER TABLE PasswordInfo ADD COLUMN ModifiedAt INTEGER NOT NULL DEFAULT 0");
+        db->exec(
+            "UPDATE PasswordInfo SET ModifiedAt=COALESCE((SELECT MAX(synctime)*1000 FROM VerisonInfo),0)");
+    }
+    db->exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_password_id_unique ON PasswordInfo(PasswordId)");
+    db->exec(
+        "INSERT INTO VerisonInfo(version,synctime) SELECT '',0 WHERE NOT EXISTS(SELECT 1 FROM VerisonInfo)");
+    transaction.commit();
+    return true;
 }
-
-SqliteDatabase& SqliteDatabase::GetDBController()
+SqliteDatabase &SqliteDatabase::GetDBController()
 {
-	static SqliteDatabase db;
-	return db;
+    static SqliteDatabase instance;
+    return instance;
 }
-
-bool SqliteDatabase::InsertPasswordInfo(PasswordColumnInfo& info)
+bool SqliteDatabase::InsertPasswordInfo(PasswordColumnInfo &p, bool fromSync)
 {
-	bool bRet = true;
-
-	char szUUID[KEY_MAX_LEN] = { 0 };
-	if (info.PasswordId == "")
-	{
-		CreateUUID(szUUID);
-		info.PasswordId = szUUID;
-	}
-	CStringA insertControl;
-	insertControl.Format("INSERT INTO %s(PasswordId,Name,Username,Password,Url,Notes,GroupName,Isdelete)VALUES(\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\",\"%s\", %d)",
-		MASTER_TABLE, info.PasswordId.c_str(), info.Name.c_str(), info.Username.c_str(), info.Password.c_str(), info.Url.c_str(), info.Notes.c_str(), info.GroupName.c_str(), info.Isdelete);
-
-	SQLite::Statement doInsertSQL(*db, insertControl.GetBuffer());
-
-	try
-	{
-		doInsertSQL.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		bRet = false;
-		exit(0);
-	}
-
-	return bRet;
+    if (p.PasswordId.empty())
+    {
+        char id[KEY_MAX_LEN] = {};
+        if (!CreateUUID(id))
+            throw std::runtime_error("Cannot generate record ID.");
+        p.PasswordId = id;
+    }
+    if (!fromSync)
+        p.ModifiedAt = Now();
+    if (IsExist(p.PasswordId))
+        throw std::runtime_error("Duplicate password record ID.");
+    SQLite::Statement q(
+        *db,
+        "INSERT INTO PasswordInfo(PasswordId,Name,Username,Password,Url,Notes,GroupName,Isdelete,ModifiedAt) "
+        "VALUES(?,?,?,?,?,?,?,?,?)");
+    BindRecord(q, p);
+    q.exec();
+    return true;
 }
-
-bool SqliteDatabase::UpdateControlInfo(PasswordColumnInfo& info)
+bool SqliteDatabase::UpdateControlInfo(PasswordColumnInfo &p, bool fromSync)
 {
-	bool bRet = true;
-
-	CStringA updateControl;
-	updateControl.Format("UPDATE %s SET Name=\"%s\", Username=\"%s\", Password=\"%s\", Url=\"%s\", Notes=\"%s\", GroupName=\"%s\"  WHERE PasswordId=\"%s\"",
-		MASTER_TABLE, info.Name.c_str(), info.Username.c_str(), info.Password.c_str(), info.Url.c_str(), info.Notes.c_str(), info.GroupName.c_str(), info.PasswordId.c_str());
-	SQLite::Statement doUpdateSQL(*db, updateControl.GetBuffer());
-
-	try
-	{
-		doUpdateSQL.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		bRet = false;
-		exit(0);
-	}
-
-	return bRet;
+    if (!fromSync)
+    {
+        PasswordColumnInfo old;
+        if (!GetPasswordInfo(old, p.PasswordId))
+            throw std::runtime_error("Password record no longer exists.");
+        if (old.ModifiedAt == (std::numeric_limits<long long>::max)())
+            throw std::runtime_error("Record timestamp cannot be advanced.");
+        p.ModifiedAt = (std::max)(Now(), old.ModifiedAt + 1);
+    }
+    SQLite::Statement q(*db, "UPDATE PasswordInfo SET "
+                             "Name=?2,Username=?3,Password=?4,Url=?5,Notes=?6,GroupName=?7,Isdelete=?8,"
+                             "ModifiedAt=?9 WHERE PasswordId=?1");
+    BindRecord(q, p);
+    if (q.exec() != 1)
+        throw std::runtime_error("Expected exactly one password record to update.");
+    return true;
 }
-
-bool SqliteDatabase::UpdateControlInfoForXshell(PasswordColumnInfo& info)
+bool SqliteDatabase::UpdateControlInfoForXshell(PasswordColumnInfo &p)
 {
-	bool bRet = true;
-
-	CStringA updateControl;
-	updateControl.Format("UPDATE %s SET Name=\"%s\", Username=\"%s\", Password=\"%s\", Notes=\"%s\", GroupName=\"%s\"  WHERE Url=\"%s\"",
-		MASTER_TABLE, info.Name.c_str(), info.Username.c_str(), info.Password.c_str(), info.Notes.c_str(), info.GroupName.c_str(), info.Url.c_str());
-	SQLite::Statement doUpdateSQL(*db, updateControl.GetBuffer());
-
-	try
-	{
-		doUpdateSQL.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		bRet = false;
-		exit(0);
-	}
-
-	return bRet;
+    SQLite::Statement q(
+        *db, "SELECT * FROM PasswordInfo WHERE Url=? AND Username=? AND GroupName=? AND Isdelete=0");
+    q.bind(1, p.Url);
+    q.bind(2, p.Username);
+    q.bind(3, p.GroupName);
+    if (!q.executeStep())
+    {
+        InsertPasswordInfo(p);
+        return false;
+    }
+    p.PasswordId = q.getColumn("PasswordId").getString();
+    return UpdateControlInfo(p);
 }
-
-bool SqliteDatabase::GetPasswordInfo(PasswordColumnInfo& info, const std::string& strPasswordId)
+bool SqliteDatabase::GetPasswordInfo(PasswordColumnInfo &p, const std::string &id)
 {
-	bool bRet = true;
-
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s where PasswordId =\"%s\"", MASTER_TABLE, strPasswordId.c_str());
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-	try
-	{
-		doGetSQL.executeStep();
-		if (!doGetSQL.isDone())
-		{
-			info.id = doGetSQL.getColumn("id").getInt();
-			info.PasswordId = doGetSQL.getColumn("PasswordId").getString();
-			info.Name = doGetSQL.getColumn("Name").getString();
-			info.Username = doGetSQL.getColumn("Username").getInt();
-			info.Password = doGetSQL.getColumn("Password").getString();
-			info.Url = doGetSQL.getColumn("Url").getString();
-			info.Notes = doGetSQL.getColumn("Notes").getString();
-			info.GroupName = doGetSQL.getColumn("GroupName").getString();
-		}
-		else
-		{
-			bRet = false;
-		}
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		bRet = false;
-		exit(0);
-	}
-
-	return bRet;
+    SQLite::Statement q(*db, "SELECT * FROM PasswordInfo WHERE PasswordId=?");
+    q.bind(1, id);
+    if (!q.executeStep())
+        return false;
+    p = *ReadRow(q);
+    return true;
 }
-
-bool SqliteDatabase::GetGroupListInfo(std::vector<PasswordColumnInfo*>& vecPasswordInfolList)
+bool SqliteDatabase::GetPasswordInfoList(std::vector<std::shared_ptr<PasswordColumnInfo>> &out,
+                                         bool includeDeleted)
 {
-	bool bRet = true;
-
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s where Isdelete=0", MASTER_TABLE);
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-	while (true)
-	{
-		if (doGetSQL.executeStep())
-		{
-			if (doGetSQL.isDone())
-				break;
-
-			PasswordColumnInfo* info = new PasswordColumnInfo();
-
-			info->id = doGetSQL.getColumn("id").getInt();
-			info->PasswordId = doGetSQL.getColumn("PasswordId").getString();
-			info->Name = doGetSQL.getColumn("Name").getString();
-			info->Username = doGetSQL.getColumn("Username").getString();
-			info->Password = doGetSQL.getColumn("Password").getString();
-			info->Url = doGetSQL.getColumn("Url").getString();
-			info->Notes = doGetSQL.getColumn("Notes").getString();
-			info->GroupName = doGetSQL.getColumn("GroupName").getString();
-
-			vecPasswordInfolList.push_back(info);
-		}
-		else
-		{
-			break;
-		}
-
-	}
-
-
-	return true;
+    out.clear();
+    SQLite::Statement q(*db, includeDeleted
+                                 ? "SELECT * FROM PasswordInfo ORDER BY PasswordId"
+                                 : "SELECT * FROM PasswordInfo WHERE Isdelete=0 ORDER BY PasswordId");
+    while (q.executeStep())
+        out.push_back(ReadRow(q));
+    return true;
 }
-
-bool SqliteDatabase::GetGroupListInfo(std::vector<PasswordColumnInfo*>& vecPasswordInfolList, const std::string& strGroupName)
+bool SqliteDatabase::GetGroupListInfo(std::vector<std::shared_ptr<PasswordColumnInfo>> &out)
 {
-	bool bRet = true;
-
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s where GroupName =\"%s\" and Isdelete=0", MASTER_TABLE, strGroupName.c_str());
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-	while (true)
-	{
-		if (doGetSQL.executeStep())
-		{
-			if (doGetSQL.isDone())
-				break;
-
-			PasswordColumnInfo* info = new PasswordColumnInfo();
-
-			info->id = doGetSQL.getColumn("id").getInt();
-			info->PasswordId = doGetSQL.getColumn("PasswordId").getString();
-			info->Name = doGetSQL.getColumn("Name").getString();
-			info->Username = doGetSQL.getColumn("Username").getString();
-			info->Password = doGetSQL.getColumn("Password").getString();
-			info->Url = doGetSQL.getColumn("Url").getString();
-			info->Notes = doGetSQL.getColumn("Notes").getString();
-			info->GroupName = doGetSQL.getColumn("GroupName").getString();
-
-			vecPasswordInfolList.push_back(info);
-		}
-		else
-		{
-			break;
-		}
-
-	}
-
-
-	return true;
+    return GetPasswordInfoList(out);
 }
-
-bool SqliteDatabase::GetGroupInfoList(std::vector<std::string>& vecGroupInfo)
+bool SqliteDatabase::GetGroupListInfo(std::vector<std::shared_ptr<PasswordColumnInfo>> &out,
+                                      const std::string &group)
 {
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s where Isdelete=0 Group by GroupName", MASTER_TABLE);
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-
-	while (true)
-	{
-		if (doGetSQL.executeStep())
-		{
-			if (doGetSQL.isDone())
-				break;
-
-			vecGroupInfo.push_back(doGetSQL.getColumn("GroupName").getString());
-		}
-		else
-		{
-			break;
-		}
-
-	}
-
-	return true;
+    out.clear();
+    SQLite::Statement q(*db,
+                        "SELECT * FROM PasswordInfo WHERE GroupName=? AND Isdelete=0 ORDER BY PasswordId");
+    q.bind(1, group);
+    while (q.executeStep())
+        out.push_back(ReadRow(q));
+    return true;
 }
-
-bool SqliteDatabase::GetPasswordInfoList(std::vector<PasswordColumnInfo*>& vecPasswordInfolList)
+bool SqliteDatabase::GetGroupInfoList(std::vector<std::string> &out)
 {
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s where Isdelete=0", MASTER_TABLE);
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-	while(true)
-	{
-		if (doGetSQL.executeStep())
-		{
-			if (doGetSQL.isDone())
-				break;
-
-			PasswordColumnInfo* info = new PasswordColumnInfo();
-
-			info->id = doGetSQL.getColumn("id").getInt();
-			info->PasswordId = doGetSQL.getColumn("PasswordId").getString();
-			info->Name = doGetSQL.getColumn("Name").getString();
-			info->Username = doGetSQL.getColumn("Username").getString();
-			info->Password = doGetSQL.getColumn("Password").getString();
-			info->Url = doGetSQL.getColumn("Url").getString();
-			info->Notes = doGetSQL.getColumn("Notes").getString();
-			info->GroupName = doGetSQL.getColumn("GroupName").getString();
-
-			vecPasswordInfolList.push_back(info);
-		}
-		else
-		{
-			break;
-		}
-
-	}
-
-
-	return true;
+    out.clear();
+    SQLite::Statement q(*db,
+                        "SELECT DISTINCT GroupName FROM PasswordInfo WHERE Isdelete=0 ORDER BY GroupName");
+    while (q.executeStep())
+        out.push_back(q.getColumn(0).getString());
+    return true;
 }
-
-bool SqliteDatabase::IsExist(const std::string& strPasswordId)
+bool SqliteDatabase::IsExist(const std::string &id)
 {
-	bool bRet = true;
-
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s where PasswordId =\"%s\"", MASTER_TABLE, strPasswordId.c_str());
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-	try
-	{
-		doGetSQL.executeStep();
-		if (!doGetSQL.isDone())
-		{
-			if (doGetSQL.getColumn("PasswordId").getString() == strPasswordId)
-			{
-				bRet = true;
-			}
-			else
-			{
-				bRet = false;
-			}
-		}
-		else
-		{
-			bRet = false;
-		}
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		bRet = false;
-		exit(0);
-	}
-
-	return bRet;
+    SQLite::Statement q(*db, "SELECT 1 FROM PasswordInfo WHERE PasswordId=?");
+    q.bind(1, id);
+    return q.executeStep();
 }
-
-bool SqliteDatabase::IsExistByUrl(const std::string& strUrl)
+bool SqliteDatabase::IsExistByUrl(const std::string &url)
 {
-	bool bRet = true;
-
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s where Url =\"%s\"", MASTER_TABLE, strUrl.c_str());
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-	try
-	{
-		doGetSQL.executeStep();
-		if (!doGetSQL.isDone())
-		{
-			if (doGetSQL.getColumn("Url").getString() == strUrl)
-			{
-				bRet = true;
-			}
-			else
-			{
-				bRet = false;
-			}
-		}
-		else
-		{
-			bRet = false;
-		}
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		bRet = false;
-		exit(0);
-	}
-
-	return bRet;
+    SQLite::Statement q(*db, "SELECT 1 FROM PasswordInfo WHERE Url=? AND Isdelete=0");
+    q.bind(1, url);
+    return q.executeStep();
 }
-
-bool SqliteDatabase::RemovePasswordInfo(const PasswordColumnInfo& info)
+bool SqliteDatabase::RemovePasswordInfo(const PasswordColumnInfo &p)
 {
-	CStringA deleteSQL;
-	deleteSQL.Format("UPDATE %s SET Isdelete=%d WHERE PasswordId = \"%s\"", MASTER_TABLE, info.Isdelete, info.PasswordId.c_str());
-	SQLite::Statement doDeleteSQL(*db, deleteSQL.GetBuffer());
-	try
-	{
-		doDeleteSQL.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		exit(0);
-	}
-
-	return true;
+    PasswordColumnInfo deleted = p;
+    deleted.Isdelete = 1;
+    return UpdateControlInfo(deleted);
 }
-
-bool SqliteDatabase::GetVersionInfo(std::string& strVersion)
+void SqliteDatabase::ApplySync(const std::vector<std::shared_ptr<PasswordColumnInfo>> &records)
 {
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s", VERSION_TABLE);
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-
-	while (true)
-	{
-		if (doGetSQL.executeStep())
-		{
-			if (doGetSQL.isDone())
-				break;
-
-			strVersion = doGetSQL.getColumn("version").getString();
-		}
-		else
-		{
-			break;
-		}
-
-	}
-
-	return true;
+    SQLite::Transaction transaction(*db);
+    for (auto &p : records)
+    {
+        if (IsExist(p->PasswordId))
+            UpdateControlInfo(*p, true);
+        else
+            InsertPasswordInfo(*p, true);
+    }
+    transaction.commit();
 }
-
-bool SqliteDatabase::SetVersionInfo(const std::string& strVersion)
+bool SqliteDatabase::GetVersionInfo(std::string &version)
 {
-	CStringA setControlSQL;
-	setControlSQL.Format("UPDATE %s SET version=\"%s\"", VERSION_TABLE, strVersion.c_str());
-
-	SQLite::Statement doSetSQL(*db, setControlSQL.GetBuffer());
-	try
-	{
-		doSetSQL.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		exit(0);
-	}
-
-	return true;
+    SQLite::Statement q(*db, "SELECT version FROM VerisonInfo LIMIT 1");
+    version = q.executeStep() ? q.getColumn(0).getString() : "";
+    return true;
 }
-
-bool SqliteDatabase::InsertVersionInfo(const std::string& strVersion, int nSynctime)
+bool SqliteDatabase::SetVersionInfo(const std::string &version)
 {
-	CStringA setControlSQL;
-	setControlSQL.Format("INSERT INTO %s(version, synctime)VALUES(\"%s\", %d)", VERSION_TABLE, strVersion, nSynctime);
-
-	SQLite::Statement doSetSQL(*db, setControlSQL.GetBuffer());
-	try
-	{
-		doSetSQL.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		exit(0);
-	}
-
-	return true;
+    SQLite::Statement q(*db, "UPDATE VerisonInfo SET version=?");
+    q.bind(1, version);
+    q.exec();
+    return true;
 }
-
-
-bool SqliteDatabase::GetSyncTimeInfo(unsigned int& uSyncTime)
+bool SqliteDatabase::InsertVersionInfo(const std::string &version, int time)
 {
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s", VERSION_TABLE);
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-
-	while (true)
-	{
-		if (doGetSQL.executeStep())
-		{
-			if (doGetSQL.isDone())
-				break;
-
-			uSyncTime = doGetSQL.getColumn("synctime").getUInt();
-		}
-		else
-		{
-			break;
-		}
-
-	}
-
-	return true;
+    SQLite::Transaction transaction(*db);
+    SetVersionInfo(version);
+    SetSyncTimeInfo(time);
+    transaction.commit();
+    return true;
 }
-
-bool SqliteDatabase::SetSyncTimeInfo(const unsigned int& uSyncTime)
+bool SqliteDatabase::GetSyncTimeInfo(unsigned int &time)
 {
-	CStringA setControlSQL;
-	setControlSQL.Format("UPDATE %s SET synctime=%d", VERSION_TABLE, uSyncTime);
-
-	SQLite::Statement doSetSQL(*db, setControlSQL.GetBuffer());
-	try
-	{
-		doSetSQL.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		exit(0);
-	}
-
-	return true;
+    SQLite::Statement q(*db, "SELECT synctime FROM VerisonInfo LIMIT 1");
+    time = q.executeStep() ? q.getColumn(0).getUInt() : 0;
+    return true;
 }
-
+bool SqliteDatabase::SetSyncTimeInfo(const unsigned int &time)
+{
+    SQLite::Statement q(*db, "UPDATE VerisonInfo SET synctime=?");
+    q.bind(1, time);
+    q.exec();
+    return true;
+}
 bool SqliteDatabase::InitSyncInfo()
 {
-	CStringA setControlSQL;
-	setControlSQL.Format("INSERT INTO %s(version, synctime)VALUES(\"%s\", %d)", VERSION_TABLE, "", 0);
-
-	SQLite::Statement doSetSQL(*db, setControlSQL.GetBuffer());
-	try
-	{
-		doSetSQL.exec();
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		exit(0);
-	}
-
-	return true;
+    db->exec(
+        "INSERT INTO VerisonInfo(version,synctime) SELECT '',0 WHERE NOT EXISTS(SELECT 1 FROM VerisonInfo)");
+    return true;
 }
-
 bool SqliteDatabase::SyncInfoIsExist()
 {
-	bool bRet = true;
-
-	CStringA getControlSQL;
-	getControlSQL.Format("SELECT * FROM %s", VERSION_TABLE);
-
-	SQLite::Statement doGetSQL(*db, getControlSQL.GetBuffer());
-	try
-	{
-		doGetSQL.executeStep();
-		if (!doGetSQL.isDone())
-		{
-			if (doGetSQL.hasRow())
-			{
-				bRet = true;
-			}
-			else
-			{
-				bRet = false;
-			}
-		}
-		else
-		{
-			bRet = false;
-		}
-	}
-	catch (const SQLite::Exception&)
-	{
-		assert(false);
-		bRet = false;
-		exit(0);
-	}
-
-	return bRet;
+    SQLite::Statement q(*db, "SELECT 1 FROM VerisonInfo LIMIT 1");
+    return q.executeStep();
 }

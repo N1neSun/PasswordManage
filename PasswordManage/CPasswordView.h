@@ -1,3 +1,4 @@
+#include <memory>
 #pragma once
 #include "resource.h"
 #include "afxcview.h"
@@ -23,8 +24,10 @@ public:
 	virtual void OnInitialUpdate();
 	void LoadPasswordInfo();
 	void DeleteALLPasswordInfo();
-	void  ShowList(std::vector<PasswordColumnInfo*> vectPasswordInfoList);
-	void InsertListInfo(PasswordColumnInfo* info);
+	void  ShowList(std::vector<std::shared_ptr<PasswordColumnInfo>> vectPasswordInfoList);
+	void InsertListInfo(std::shared_ptr<PasswordColumnInfo> info);
+	void ClearRecords();
+	std::vector<std::shared_ptr<PasswordColumnInfo>> m_records;
 	void SetVersion();
 
 	std::string GetVersion();

@@ -30,6 +30,7 @@ public:
 #endif
 
 private:
+	bool SaveSettings();
 	CEdit m_WebDavUrlEdit;
 	CEdit m_WebDavUserEdit;
 	CEdit m_WebDavPasswordEdit;
@@ -45,6 +46,7 @@ private:
 protected:
 	virtual void DoDataExchange(CDataExchange* pDX);
 	virtual BOOL OnInitDialog();
+	virtual void OnOK();
 
 	DECLARE_MESSAGE_MAP()
 public:

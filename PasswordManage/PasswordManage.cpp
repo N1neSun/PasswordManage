@@ -65,6 +65,8 @@ CPasswordManageApp theApp;
 
 BOOL CPasswordManageApp::InitInstance()
 {
+	try {
+
 	CLogin cLoginDlg;
 	cLoginDlg.DoModal();
 	if (cLoginDlg.getKey().empty())
@@ -154,6 +156,8 @@ BOOL CPasswordManageApp::InitInstance()
 	//SyncPassword nn;
 	//nn.JsonFileToSqlite();
 	return TRUE;
+
+	} catch(const std::exception& error) { ::MessageBoxA(nullptr,error.what(),"PasswordManage",MB_OK|MB_ICONERROR); return FALSE; }
 }
 
 int CPasswordManageApp::ExitInstance()

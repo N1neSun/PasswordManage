@@ -2,3 +2,12 @@
 Debug/
 Release/
 *.db
+# Local regression builds and disposable fixtures
+tests/bin/
+tests/obj/
+tests/.runs/
+# Never commit vault keys, credentials or sync snapshots
+DecryptKey.key*
+SysncConfig*
+SyncData*
+*.db.*

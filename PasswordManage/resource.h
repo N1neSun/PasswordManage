@@ -14,6 +14,16 @@
 #define IDD_RAN_PASSWORD                137
 #define IDD_DIALOG_SYSNC                139
 #define IDD_EXPORTXSHELL                141
+#define IDI_GENERATE_PASSWORD           145
+#define IDS_GENERATE_PASSWORD           146
+#define IDD_DIALOG_SEARCH               147
+#define IDS_SEARCH_NAME                 148
+#define IDS_SEARCH_USERNAME             149
+#define IDS_SEARCH_GROUP                150
+#define IDS_SEARCH_URL                  151
+#define IDS_SEARCH_NOTES                 152
+#define IDS_SEARCH_RESULT_COUNT         153
+#define IDS_SEARCH_RECORD_GONE          154
 #define IDC_EDIT_NAME                   1006
 #define IDC_EDIT_USERNAME               1007
 #define IDC_EDIT_PASSWORD               1008
@@ -48,6 +58,14 @@
 #define IDC_BUTTON_SYSNC                1036
 #define IDC_COMBO_EXPORTXSHELL          1038
 #define IDC_COMBO_EXPORTGROUP           1039
+#define IDC_COMBO_SYNC_TYPE             1040
+#define IDC_EDIT2                       1041
+#define IDC_STATIC_SYNC_TYPE            1042
+#define IDC_EDIT_SEARCH                 1043
+#define IDC_LIST_SEARCH_RESULTS         1044
+#define IDC_BUTTON_CLEAR_SEARCH         1045
+#define IDC_BUTTON_OPEN_RESULT          1046
+#define IDC_STATIC_SEARCH_COUNT         1047
 #define ID_32771                        32771
 #define ID_32772                        32772
 #define ID_MENU_ADD                     32773
@@ -69,9 +87,9 @@
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        144
+#define _APS_NEXT_RESOURCE_VALUE        155
 #define _APS_NEXT_COMMAND_VALUE         32787
-#define _APS_NEXT_CONTROL_VALUE         1040
+#define _APS_NEXT_CONTROL_VALUE         1048
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

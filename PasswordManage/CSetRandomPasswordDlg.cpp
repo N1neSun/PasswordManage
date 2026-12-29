@@ -7,10 +7,7 @@ IMPLEMENT_DYNAMIC(CSetRandomPassword, CDialogEx)
 
 CSetRandomPassword::CSetRandomPassword() : CDialogEx(CSetRandomPassword::IDD)
 {
-	m_FunctionMap[0] = GetRandomNum;
-	m_FunctionMap[1] = GetRandomLowerChar;
-	m_FunctionMap[2] = GetRandomUpperChar;
-	m_FunctionMap[3] = GetRandomSymbol;
+	m_IsNum=TRUE; m_IsChar=FALSE; m_IsSymbol=FALSE; m_IsLower=FALSE; m_IsUpper=FALSE; m_PasswordCount=20;
 }
 
 CSetRandomPassword::~CSetRandomPassword()
@@ -72,41 +69,22 @@ void CSetRandomPassword::OnOK()
 	this->EndDialog(0);
 }
 
-void CSetRandomPassword::OnBnClickedButtonRandom()
-{
-	// TODO: 在此添加控件通知处理程序代码
-	UpdateData(TRUE);
-	m_PasswordList.DeleteAllItems();
-	std::vector<std::string> vecPasswordList;
-	std::string strMark;
-	int nTypeCount = 0;
-	m_IsNum ? strMark += "1" : strMark += "0";
-	m_IsLower ? strMark += "1" : strMark += "0";
-	m_IsUpper ? strMark += "1" : strMark += "0";
-	m_IsSymbol ? strMark += "1" : strMark += "0";
- 
-	std::string strTmp;
-	std::string strPassword;
-	for (int i = 0; i < strMark.length(); i++)
-	{
-		if (strMark[i] == '1')
-		{
-			nTypeCount++;
-			m_FunctionMap[i](strTmp, m_PasswordCount);
-			strPassword += strTmp;
-		}
-	}
-	if (strPassword.empty())
-		return;
-	for (int nIndex = 0; nIndex < 10; nIndex++)
-	{
-		//Sleep(100);
-		std::string strtemp = GetRandomPassword(strPassword, m_PasswordCount, nTypeCount);
-		m_PasswordList.InsertItem(nIndex, "", 0);
-		m_PasswordList.SetItemText(nIndex, 0, strtemp.c_str());
-	}
-	m_strPassword = m_PasswordList.GetItemText(0, 0);
-	UpdateData(FALSE);
+void CSetRandomPassword::OnBnClickedButtonRandom() {
+	RunWithErrorDialog([&]() {
+
+    if(!UpdateData(TRUE)) return;
+    std::vector<std::string> alphabets;
+    if(m_IsNum) alphabets.push_back("0123456789");
+    if(m_IsChar && m_IsLower) alphabets.push_back("abcdefghijklmnopqrstuvwxyz");
+    if(m_IsChar && m_IsUpper) alphabets.push_back("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    if(m_IsSymbol) alphabets.push_back("`~!@#$%^&*()_-+={}|[]:;,.<>?");
+    std::vector<std::string> results;
+    for(int i=0;i<10;++i) results.push_back(GeneratePassword(alphabets,m_PasswordCount));
+    m_PasswordList.DeleteAllItems();
+    for(int i=0;i<10;++i) m_PasswordList.InsertItem(i,results[i].c_str());
+    m_strPassword=results.front().c_str(); UpdateData(FALSE);
+
+	});
 }
 
 
@@ -124,6 +102,7 @@ void CSetRandomPassword::OnBnClickedCheckChar()
 		m_SetLowerCharCheckBox.EnableWindow(FALSE);
 		m_SetUpperCharCheckBox.EnableWindow(FALSE);
 		m_SetLowerCharCheckBox.SetCheck(FALSE);
+		m_SetUpperCharCheckBox.SetCheck(FALSE);
 	}
 	
 }
@@ -133,6 +112,8 @@ void CSetRandomPassword::OnSelchanged(NMHDR* pNMHDR, LRESULT* pResult)
 	UpdateData(TRUE);
 	POSITION pos = m_PasswordList.GetFirstSelectedItemPosition();
 	int nIndex = m_PasswordList.GetNextSelectedItem(pos);
+	if(nIndex<0) { *pResult=0; return; }
 	m_strPassword = m_PasswordList.GetItemText(nIndex, 0);
+	*pResult=0;
 	UpdateData(FALSE);
 }
