@@ -9,8 +9,25 @@
 <ItemDefinitionGroup><ClCompile><LanguageStandard>stdcpp17</LanguageStandard><PrecompiledHeader>NotUsing</PrecompiledHeader><PreprocessorDefinitions>_AFXDLL;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(ProjectDir)..\PasswordManage\common;$(ProjectDir)..\PasswordManage\common\Sqlite3;$(ProjectDir)..\PasswordManage\common\openssl;$(ProjectDir)..\PasswordManage\common\hash;$(ProjectDir)..\PasswordManage\common\json;$(ProjectDir)..\PasswordManage\common\json\jsoncpp\include</AdditionalIncludeDirectories></ClCompile>
 <Link><SubSystem>Console</SubSystem><AdditionalLibraryDirectories>$(ProjectDir)..\PasswordManage\lib\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories><AdditionalDependencies>libcrypto.lib;libssl.lib;ws2_32.lib;Crypt32.lib;Shlwapi.lib;Advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies></Link></ItemDefinitionGroup>
 <ItemGroup><ClCompile Include="CoreTests.cpp" />
+<ClCompile Include="MenuTests.cpp" />
+<ClCompile Include="..\PasswordManage\MainFrm.cpp" />
+<ClCompile Include="..\PasswordManage\SyncUi.cpp" />
+<ClCompile Include="..\PasswordManage\CPasswordView.cpp" />
+<ClCompile Include="..\PasswordManage\CSetInfoDlg.cpp" />
+<ClCompile Include="..\PasswordManage\CSetSysncDlg.cpp" />
+<ClCompile Include="..\PasswordManage\CSearchDlg.cpp" />
+<ClCompile Include="..\PasswordManage\CVersionsDlg.cpp" />
+<ClCompile Include="..\PasswordManage\CSetRandomPasswordDlg.cpp" />
+<ClCompile Include="..\PasswordManage\CExportXshellDlg.cpp" />
+<ClCompile Include="..\PasswordManage\common\json\JsonObject.cpp" />
+<ClCompile Include="..\PasswordManage\common\json\jsoncpp\src\json_reader.cpp" />
+<ClCompile Include="..\PasswordManage\common\json\jsoncpp\src\json_value.cpp" />
+<ClCompile Include="..\PasswordManage\common\json\jsoncpp\src\json_writer.cpp" />
 <ClCompile Include="..\PasswordManage\util.cpp" />
 <ClCompile Include="..\PasswordManage\SqliteDatabase.cpp" />
+<ClCompile Include="..\PasswordManage\S3Support.cpp" />
+<ClCompile Include="..\PasswordManage\RecordVersions.cpp" />
+<ClCompile Include="..\PasswordManage\TrustedHttp.cpp" />
 <ClCompile Include="..\PasswordManage\BackgroundSync.cpp" />
 <ClCompile Include="..\PasswordManage\PasswordSearch.cpp" />
 <ClCompile Include="..\PasswordManage\common\hash\hash.cpp" />
@@ -22,4 +39,7 @@
 <ClCompile Include="..\PasswordManage\common\SQLiteCpp\src\Statement.cpp" />
 <ClCompile Include="..\PasswordManage\common\SQLiteCpp\src\Transaction.cpp" /></ItemGroup>
 <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+<ItemDefinitionGroup><ResourceCompile><AdditionalIncludeDirectories>$(ProjectDir)..\PasswordManage;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories></ResourceCompile></ItemDefinitionGroup>
+<ItemGroup><ResourceCompile Include="..\PasswordManage\PasswordManage.rc" /></ItemGroup>
+<ItemGroup><ClInclude Include="SyncFeatureTests.h" /><ClInclude Include="InitializationTests.h" /><None Include="https_fixture.py" /><None Include="crl_fixture.py" /><None Include="run-network.ps1" /></ItemGroup>
 </Project>

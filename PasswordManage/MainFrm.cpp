@@ -13,6 +13,7 @@
 #include "MainFrm.h"
 #include <afxpriv.h>
 #include "CSearchDlg.h"
+#include "CVersionsDlg.h"
 #include "SyncPassword.h"
 #include "CPasswordView.h"
 #include <afxcontrolbars.h>
@@ -36,6 +37,8 @@ BEGIN_MESSAGE_MAP(CMainFrame, CMDIFrameWnd)
 	ON_MESSAGE(WM_SETMESSAGESTRING, &CMainFrame::OnSetMessageString)
 	ON_UPDATE_COMMAND_UI(ID_INDICATOR_SYNC, &CMainFrame::OnUpdateSyncStatus)
 	ON_COMMAND(ID_EDIT_FIND, &CMainFrame::OnFind)
+	ON_COMMAND(ID_SYNC_CONFLICTS, &CMainFrame::OnSyncConflicts)
+	ON_COMMAND(ID_RECORD_HISTORY, &CMainFrame::OnRecordHistory)
 	ON_UPDATE_COMMAND_UI(ID_EDIT_FIND, &CMainFrame::OnUpdateFind)
 	ON_COMMAND(ID_RANDPASSWORD, OnRandPassword)
 	ON_COMMAND(ID_Menu_SYSNC, OnSyncSettings)
@@ -170,4 +173,21 @@ void CMainFrame::OnFind()
 void CMainFrame::OnUpdateFind(CCmdUI* command)
 {
     command->Enable(g_pTabView && g_pTabView->GetTabControl().GetTabsNum() > 0);
+}
+
+void CMainFrame::OnSyncConflicts()
+{
+    RunWithErrorDialog([&]() {
+        CVersionsDlg dialog(false, static_cast<CPasswordManageApp*>(AfxGetApp())->m_strKey.substr(strlen(SIGN)), "", this);
+        dialog.DoModal();
+        if (dialog.Changed()) RequestRecordRefresh();
+    });
+}
+void CMainFrame::OnRecordHistory()
+{
+    RunWithErrorDialog([&]() {
+        CVersionsDlg dialog(true, static_cast<CPasswordManageApp*>(AfxGetApp())->m_strKey.substr(strlen(SIGN)), "", this);
+        dialog.DoModal();
+        if (dialog.Changed()) RequestRecordRefresh();
+    });
 }

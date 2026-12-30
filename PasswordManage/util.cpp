@@ -1,4 +1,5 @@
 #include "util.h"
+#include "resource.h"
 #include "hash.h"
 #include <openssl/rand.h>
 #include <openssl/crypto.h>
@@ -367,6 +368,25 @@ BOOL LoadDecryptKey(const CHAR *pin, std::string &key)
 BOOL SaveDecryptKey(const CHAR *pin, const std::string &key)
 {
     return WriteStringToFile(AppDataPath(KEY_FILE).c_str(), EncryptData(pin, key));
+}
+
+BOOL CreateNewVaultKey(const CHAR *pin)
+{
+    if (!pin || !*pin) throw std::runtime_error("Enter a master password.");
+    for (const auto* name : {KEY_FILE, "PasswordDB.db", "PasswordDB.db-wal", "PasswordDB.db-journal"})
+    {
+        if (GetFileAttributesA(AppDataPath(name).c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            char message[1024] = {};
+            if (!LoadStringA(GetModuleHandle(nullptr), IDS_NEW_VAULT_FILES_EXIST, message, sizeof(message)))
+                strcpy_s(message, "Existing vault files were found. Restore the matching key, or create a new vault in a separate empty folder.");
+            throw std::runtime_error(message);
+        }
+        const auto error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+            throw std::runtime_error("Cannot check existing vault files. Check access to the program folder.");
+    }
+    return SaveDecryptKey(pin, std::string(SIGN) + GenerateEncryptionKey());
 }
 
 bool ReadFileToString(const char *path, std::string &data)

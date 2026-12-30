@@ -50,7 +50,7 @@ void CSetPassword::OnOK()
 		AfxMessageBox(_T("密码不一致！"));
 		return;
 	}
-	if (SaveDecryptKey(m_strPassword.GetString(), std::string(SIGN) + GenerateEncryptionKey()))
+	if (CreateNewVaultKey(m_strPassword.GetString()))
 	{
 		AfxMessageBox(_T("key创建成功！"));
 		this->EndDialog(0);

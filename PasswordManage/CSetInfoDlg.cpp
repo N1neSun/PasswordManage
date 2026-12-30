@@ -4,6 +4,7 @@
 #include "PasswordManage.h"
 #include "CSetInfoDlg.h"
 #include "CSetRandomPasswordDlg.h"
+#include "CVersionsDlg.h"
 
 
 #include "util.h"
@@ -59,6 +60,7 @@ void CSetInfo::DoDataExchange(CDataExchange* pDX)
 
 BEGIN_MESSAGE_MAP(CSetInfo, CDialogEx)
 	ON_COMMAND(IDOK, OnOK)
+	ON_BN_CLICKED(IDC_BUTTON_HISTORY, &CSetInfo::OnHistory)
 	ON_BN_CLICKED(IDC_BUTTON_RAND_PASS, &CSetInfo::OnBnClickedButtonRandPass)
 END_MESSAGE_MAP()
 
@@ -81,6 +83,7 @@ BOOL CSetInfo::OnInitDialog()
 		m_RandPassToolTip.Activate(TRUE);
 	}
 
+	GetDlgItem(IDC_BUTTON_HISTORY)->EnableWindow(!m_strPasswordID.IsEmpty());
 	SetGroupComboBox();
 
 	CString strTmpGroupName=m_strGroup;
@@ -194,4 +197,13 @@ void CSetInfo::OnBnClickedButtonRandPass()
 	{
 		return;
 	}
+}
+void CSetInfo::OnHistory()
+{
+    RunWithErrorDialog([&]() {
+        if (m_strPasswordID.IsEmpty()) return;
+        CVersionsDlg dialog(true, m_strKey, m_strPasswordID.GetString(), this);
+        dialog.DoModal();
+        if (dialog.Changed()) EndDialog(IDCANCEL);
+    });
 }

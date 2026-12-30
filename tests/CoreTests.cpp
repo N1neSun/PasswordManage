@@ -10,8 +10,12 @@
 #define PASSWORDMANAGE_TEST
 #include "../PasswordManage/SyncPassword.cpp"
 #include "../PasswordManage/PasswordSearch.h"
+#include "../PasswordManage/S3Support.h"
+#include "../PasswordManage/RecordVersions.h"
 
 CWinApp testApplication;
+void CheckMenuStatus();
+void CheckVersionWindows(const std::string& key);
 int checks = 0;
 void Check(bool condition, const char *message)
 {
@@ -184,6 +188,10 @@ void CheckConcurrentBackgroundSync(const std::string& key, const std::string& we
     db.InsertPasswordInfo(unchanged);
     std::vector<std::shared_ptr<PasswordColumnInfo>> baseline;
     db.GetPasswordInfoList(baseline, true);
+    std::map<std::string, std::string> knownBase;
+    for (const auto& record : baseline) knownBase[record->PasswordId] = EncryptPassword(key, RecordJson(*record, key).dump());
+    db.ApplySyncIfUnchanged(baseline, baseline, static_cast<unsigned int>(time(nullptr)),
+        SyncStorageId({{"webdav_hostname", "https://example.invalid/"}}), knownBase);
     Json document = {{"schema", 2}, {"data", Json::array()}};
     for (const auto& record : baseline)
     {
@@ -270,6 +278,9 @@ void CheckConcurrentBackgroundSync(const std::string& key, const std::string& we
     requestOverride = {};
 }
 
+#include "SyncFeatureTests.h"
+#include "InitializationTests.h"
+
 int main()
 {
     if (!AfxWinInit(GetModuleHandle(nullptr), nullptr, GetCommandLine(), 0))
@@ -282,12 +293,26 @@ int main()
                 throw std::runtime_error(
                     "Use a fresh isolated test output directory; refusing to touch existing data.");
         SetCurrentDirectoryA(std::filesystem::path(AppDataPath("unused")).parent_path().string().c_str());
+        if (getenv("PWM_INITIALIZATION_ONLY"))
+        {
+            CheckFreshInitialization();
+            std::cout << "PASS: " << checks << " fresh initialization checks.\n";
+            return 0;
+        }
+        if (getenv("PWM_NETWORK_ONLY"))
+        {
+            CheckRealHttpsServices();
+            std::cout << "PASS: " << checks << " real HTTPS WebDAV/S3 integration checks.\n";
+            return 0;
+        }
+        CheckMenuStatus();
         CheckPasswordSearch();
         CheckBackgroundWorker();
         Check(GenerateEncryptionKey().size() == 64, "Master encryption key length");
         const std::string key(32, 'k');
         const std::string chineseSettings = "\xd6\xd0\xce\xc4";
-        SyncPassword savedSettings({{"webdav_hostname", "https://example.invalid/" + chineseSettings},
+        SyncPassword savedSettings({{"backend", "webdav"}, {"sync_passphrase", "separate-sync-key"},
+                                    {"webdav_hostname", "https://example.invalid/" + chineseSettings},
                                     {"webdav_username", chineseSettings},
                                     {"webdav_password", "test-only-settings-password"}}, 1, key);
         savedSettings.SaveConfig();
@@ -296,7 +321,7 @@ int main()
         Check(configText.find("test-only-settings-password") == std::string::npos,
               "Settings contain a plaintext WebDAV password");
         Json utf8Settings = Json::parse(configText);
-        Check(utf8Settings.at(WEBDAVUSER) == Utf8(chineseSettings), "Settings are not UTF-8");
+        Check(utf8Settings.at("Options").at("webdav_username") == Utf8(chineseSettings), "Settings are not UTF-8");
         SyncPassword restoredSettings({}, 0, key);
         Check(restoredSettings.ReadSysncConfig() && restoredSettings.m_bAutoSync == 1 &&
                   restoredSettings.m_WebDavOptions == savedSettings.m_WebDavOptions,
@@ -305,9 +330,13 @@ int main()
         savedSettings.SaveConfig();
         Check(restoredSettings.ReadSysncConfig() && restoredSettings.m_bAutoSync == 0,
               "Automatic sync cannot be disabled");
-        Check(WriteStringToFile(AppDataPath(SYNCONFIG_FILE).c_str(), LocalText(utf8Settings.dump())),
+        Json legacySettings = {{WEBDAVURL, Utf8(savedSettings.m_WebDavOptions.at("webdav_hostname"))},
+                               {WEBDAVUSER, Utf8(chineseSettings)},
+                               {WEBDAVPASSWORD, EncryptPassword(key, "test-only-settings-password")}, {AUTOSYSNC, 1}};
+        Check(WriteStringToFile(AppDataPath(SYNCONFIG_FILE).c_str(), LocalText(legacySettings.dump())),
               "Write legacy ANSI settings");
-        Check(restoredSettings.ReadSysncConfig() && restoredSettings.m_WebDavOptions == savedSettings.m_WebDavOptions,
+        Check(restoredSettings.ReadSysncConfig() && restoredSettings.m_WebDavOptions.at("webdav_username") == chineseSettings &&
+                  restoredSettings.m_WebDavOptions.at("sync_passphrase") == "test-only-settings-password",
               "Legacy Chinese settings cannot be read");
         const std::string binary("a\0b\0c", 5);
         Check(base64_decode(base64_encode(binary.data(), static_cast<int>(binary.size()))) == binary,
@@ -583,6 +612,9 @@ int main()
                   legacyRecords.at("legacy")["ModifiedAt"] == 123000,
               "Legacy sync padding/time conversion");
         CheckConcurrentBackgroundSync(key, webdavPassword);
+        CheckS3Signing();
+        CheckHistoryAndConflicts(key);
+        CheckVersionWindows(key);
         requestOverride = {};
         Reject(
             [&] {

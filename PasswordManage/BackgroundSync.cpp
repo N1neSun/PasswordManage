@@ -81,8 +81,8 @@ bool BackgroundSync::Start(Work work, std::function<void()> notify)
             }
             catch (const std::exception& error)
             {
-                event.stage = SyncStage::Failed;
-                event.error = error.what();
+                event.stage = control->IsCancelled() ? SyncStage::Cancelled : SyncStage::Failed;
+                if (!control->IsCancelled()) event.error = error.what();
             }
             catch (...)
             {

@@ -30,7 +30,8 @@ public:
 	// й╣ож
 public:
 	virtual ~CMainFrame();
-	bool StartManualSync(std::map<std::string, std::string> options, const std::string& key, bool testOnly = false);
+	bool StartManualSync(std::map<std::string, std::string> options, const std::string& key, bool testOnly = false, const std::string& previousPassphrase = "" );
+	void RequestRecordRefresh();
 	bool IsSyncRunning() const { return m_syncWorker.IsRunning(); }
 	void AttachSyncDialog(HWND window);
 	void DetachSyncDialog(HWND window);
@@ -50,11 +51,13 @@ protected:
 	afx_msg void OnRandPassword();
 	afx_msg void OnSyncSettings();
 	afx_msg void OnFind();
+	afx_msg void OnSyncConflicts();
+	afx_msg void OnRecordHistory();
 	afx_msg void OnUpdateFind(CCmdUI* command);
 	CString m_searchKeyword;
 	afx_msg void OnExportXshell();
 	afx_msg void OnTimer(UINT_PTR timerId);
-	bool StartBackgroundSync(bool automatic, std::map<std::string, std::string> options, const std::string& key, bool testOnly);
+	bool StartBackgroundSync(bool automatic, std::map<std::string, std::string> options, const std::string& key, bool testOnly, const std::string& previousPassphrase = "");
     void SetSyncStatus(const SyncEvent& event);
     void RefreshAfterSync();
     void NotifySyncDialog();

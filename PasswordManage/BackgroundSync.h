@@ -12,7 +12,7 @@ enum class SyncStage
 {
     Idle, LoadingSettings, TestingConnection, Downloading, Merging, BackingUp,
     Uploading, Applying, SavingSnapshot, Succeeded, Failed, Cancelled,
-    Disabled, NotConfigured, LocalChangesPending, ConnectionSucceeded
+    Disabled, NotConfigured, LocalChangesPending, ConnectionSucceeded, Conflicts, MigrationSucceeded
 };
 
 class SyncCancelled : public std::exception
@@ -26,6 +26,7 @@ class SyncControl
 public:
     void Cancel();
     void Check() const;
+    bool IsCancelled() const noexcept { return m_cancelled.load(); }
     void SetInterrupt(std::function<void()> interrupt);
     void ClearInterrupt();
 private:

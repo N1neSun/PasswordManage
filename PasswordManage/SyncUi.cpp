@@ -3,6 +3,7 @@
 #include "PasswordManage.h"
 #include "CPasswordView.h"
 #include "SyncPassword.h"
+#include "S3Support.h"
 #include "util.h"
 #include <afxpriv.h>
 
@@ -14,13 +15,13 @@ constexpr UINT_PTR SyncPollTimer = 2;
 }
 
 bool CMainFrame::StartManualSync(std::map<std::string, std::string> options,
-                                const std::string& key, bool testOnly)
+                                const std::string& key, bool testOnly, const std::string& previousPassphrase)
 {
-    return StartBackgroundSync(false, std::move(options), key, testOnly);
+    return StartBackgroundSync(false, std::move(options), key, testOnly, previousPassphrase);
 }
 
 bool CMainFrame::StartBackgroundSync(bool automatic, std::map<std::string, std::string> options,
-                                    const std::string& key, bool testOnly)
+                                    const std::string& key, bool testOnly, const std::string& previousPassphrase)
 {
     OnSyncEvent(0, 0);
     if (m_closing || m_syncWorker.IsRunning())
@@ -31,9 +32,9 @@ bool CMainFrame::StartBackgroundSync(bool automatic, std::map<std::string, std::
         SqliteDatabase::GetDBController();
         const HWND window = m_hWnd;
         const bool started = m_syncWorker.Start(
-            [automatic, options = std::move(options), key, testOnly](
+            [automatic, options = std::move(options), key, testOnly, previousPassphrase](
                 const std::shared_ptr<SyncControl>& control, const BackgroundSync::Progress& progress) {
-                SyncPassword sync(options, 0, key);
+                SyncPassword sync(options, Option(options, "auto_sync") == "1" ? 1 : 0, key);
                 SyncEvent result;
                 try
                 {
@@ -53,11 +54,16 @@ bool CMainFrame::StartBackgroundSync(bool automatic, std::map<std::string, std::
                             return result;
                         }
                     }
-                    if (testOnly)
+                    if (!previousPassphrase.empty())
+                    {
+                        sync.RotatePassphrase(previousPassphrase, control, progress);
+                        result.stage = SyncStage::MigrationSucceeded;
+                    }
+                    else if (testOnly)
                     {
                         progress(SyncStage::TestingConnection);
                         if (!sync.TestConnection(control))
-                            throw std::runtime_error("WebDAV server rejected the connection test.");
+                            throw std::runtime_error("Sync server rejected the connection test. Check the endpoint, credentials and permissions.");
                         result.stage = SyncStage::ConnectionSucceeded;
                     }
                     else
@@ -71,6 +77,7 @@ bool CMainFrame::StartBackgroundSync(bool automatic, std::map<std::string, std::
                 {
                     result.stage = SyncStage::Failed;
                     result.error = error.what();
+                    if (sync.HasConflicts()) result.stage = SyncStage::Conflicts;
                     try { control->Check(); }
                     catch (const SyncCancelled&) { result.stage = SyncStage::Cancelled; result.error.clear(); }
                 }
@@ -120,6 +127,8 @@ void CMainFrame::SetSyncStatus(const SyncEvent& event)
     case SyncStage::Cancelled: textId = IDS_SYNC_CANCELLED; break;
     case SyncStage::Disabled: textId = IDS_SYNC_DISABLED; break;
     case SyncStage::NotConfigured: textId = IDS_SYNC_NOT_CONFIGURED; break;
+    case SyncStage::Conflicts: textId = IDS_SYNC_CONFLICTS; break;
+    case SyncStage::MigrationSucceeded: textId = IDS_SYNC_MIGRATED; break;
     default: break;
     }
     CString text;
@@ -227,6 +236,13 @@ void CMainFrame::AttachSyncDialog(HWND window)
     NotifySyncDialog();
 }
 
+void CMainFrame::RequestRecordRefresh()
+{
+    m_refreshPending = true;
+    RefreshAfterSync();
+    if (m_refreshPending) SetTimer(SyncPollTimer, 200, nullptr);
+}
+
 void CMainFrame::DetachSyncDialog(HWND window)
 {
     if (m_syncDialogWindow == window)
@@ -245,12 +261,14 @@ void CMainFrame::OnUpdateSyncStatus(CCmdUI* command)
     command->SetText(m_syncStatus);
 }
 
-LRESULT CMainFrame::OnSetMessageString(WPARAM, LPARAM)
+LRESULT CMainFrame::OnSetMessageString(WPARAM wParam, LPARAM lParam)
 {
-    // Menu/toolbar help must not replace the persistent synchronization status.
+    // MFC must update its menu tracking IDs and WF_NOPOPMSG bookkeeping first.
+    const LRESULT previousId = CMDIFrameWnd::OnSetMessageString(wParam, lParam);
+    // Then restore the dedicated synchronization text in the left status pane.
     if (m_wndStatusBar.GetSafeHwnd())
         m_wndStatusBar.SetPaneText(0, m_syncStatus);
-    return 0;
+    return previousId;
 }
 
 void CMainFrame::OnClose()

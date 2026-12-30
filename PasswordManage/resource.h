@@ -42,6 +42,43 @@
 #define IDS_SYNC_CONNECTION_OK          170
 #define IDS_SYNC_LOCAL_PENDING          171
 #define IDS_SYNC_CLOSING                172
+#define IDD_VERSIONS                    173
+#define IDS_LABEL_DAV_URL               174
+#define IDS_LABEL_S3_URL                175
+#define IDS_LABEL_DAV_USER              176
+#define IDS_LABEL_S3_USER               177
+#define IDS_LABEL_DAV_SECRET            178
+#define IDS_LABEL_S3_SECRET             179
+#define IDS_SYNC_SETTINGS_REQUIRED      180
+#define IDS_SYNC_USE_MIGRATION          181
+#define IDS_SYNC_KEEP_MIGRATION_TARGET  182
+#define IDS_SYNC_MIGRATION_REQUIRED     183
+#define IDS_SYNC_CONFLICTS              184
+#define IDS_SYNC_MIGRATED               185
+#define IDS_VERSION_LOCAL               186
+#define IDS_VERSION_REMOTE              187
+#define IDS_VERSION_HISTORY             188
+#define IDS_VERSION_CONFLICTS           189
+#define IDS_HISTORY_CREATED             190
+#define IDS_HISTORY_EDITED              191
+#define IDS_HISTORY_DELETED             192
+#define IDS_HISTORY_SYNC                193
+#define IDS_HISTORY_PREVIOUS            194
+#define IDS_VERSION_NAME                195
+#define IDS_VERSION_RECORD              196
+#define IDS_VERSION_TIME                197
+#define IDS_VERSION_ACTION              198
+#define IDS_VERSION_RESTORE_CONFIRM     199
+#define IDS_VERSION_DELETED             200
+#define IDS_VERSION_ALIVE               201
+#define IDS_VERSION_LOCAL_PREVIEW       202
+#define IDS_VERSION_REMOTE_PREVIEW      203
+#define IDS_VERSION_HISTORY_COUNT       204
+#define IDS_VERSION_CONFLICT_COUNT      205
+#define IDS_VERSION_DETAILS             206
+#define IDS_VERSION_NONE                207
+#define IDS_VERSION_RESTORE_BUTTON      208
+#define IDS_NEW_VAULT_FILES_EXIST        209
 #define IDC_EDIT_NAME                   1006
 #define IDC_EDIT_USERNAME               1007
 #define IDC_EDIT_PASSWORD               1008
@@ -84,6 +121,33 @@
 #define IDC_BUTTON_CLEAR_SEARCH         1045
 #define IDC_BUTTON_OPEN_RESULT          1046
 #define IDC_STATIC_SEARCH_COUNT         1047
+#define IDC_EDIT_S3_REGION              1048
+#define IDC_EDIT_S3_BUCKET              1049
+#define IDC_EDIT_S3_KEY                 1050
+#define IDC_EDIT_S3_TOKEN               1051
+#define IDC_EDIT_SYNC_PASSPHRASE        1052
+#define IDC_EDIT_PREVIOUS_PASSPHRASE    1053
+#define IDC_EDIT_CA_FILE                1054
+#define IDC_LABEL_ENDPOINT             1055
+#define IDC_LABEL_USERNAME             1056
+#define IDC_LABEL_SECRET               1057
+#define IDC_LABEL_S3_REGION            1058
+#define IDC_LABEL_S3_BUCKET            1059
+#define IDC_LABEL_S3_KEY               1060
+#define IDC_LABEL_S3_TOKEN             1061
+#define IDC_BUTTON_ROTATE_PASSPHRASE   1062
+#define IDC_LIST_VERSIONS              1063
+#define IDC_EDIT_VERSION_LOCAL         1064
+#define IDC_EDIT_VERSION_REMOTE        1065
+#define IDC_BUTTON_VERSION_LOCAL       1066
+#define IDC_BUTTON_VERSION_REMOTE      1067
+#define IDC_BUTTON_VERSION_BOTH        1068
+#define IDC_BUTTON_VERSION_REFRESH     1069
+#define IDC_CHECK_VERSION_PASSWORD     1070
+#define IDC_STATIC_VERSION_COUNT       1071
+#define IDC_STATIC_VERSION_LOCAL       1072
+#define IDC_STATIC_VERSION_REMOTE      1073
+#define IDC_BUTTON_HISTORY             1074
 #define ID_32771                        32771
 #define ID_32772                        32772
 #define ID_MENU_ADD                     32773
@@ -100,14 +164,16 @@
 #define ID_EXPORTXSHELL                 32784
 #define ID_32785                        32785
 #define ID_RANDPASSWORD                 32786
+#define ID_SYNC_CONFLICTS               32787
+#define ID_RECORD_HISTORY              32788
 
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        173
-#define _APS_NEXT_COMMAND_VALUE         32787
-#define _APS_NEXT_CONTROL_VALUE         1048
+#define _APS_NEXT_RESOURCE_VALUE        210
+#define _APS_NEXT_COMMAND_VALUE         32789
+#define _APS_NEXT_CONTROL_VALUE         1075
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif

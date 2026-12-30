@@ -64,6 +64,7 @@ BOOL CopyStringToClipboard(const std::string strText);
 BOOL LoadDecryptKey(const CHAR *pczPin /*= ""*/, std::string &strDecryptKey);
 
 BOOL SaveDecryptKey(const CHAR *pczPin /*= ""*/, const std::string &strDecryptKey);
+BOOL CreateNewVaultKey(const CHAR *pin);
 
 bool ReadFileToString(const char *pFilePath, std::string &strData);
 

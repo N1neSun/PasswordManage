@@ -58,4 +58,5 @@ protected:
 public:
 
 	afx_msg void OnBnClickedButtonRandPass();
+	afx_msg void OnHistory();
 };

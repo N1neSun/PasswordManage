@@ -15,6 +15,7 @@
 #include "CPasswordView.h"
 #include "CLoginDlg.h"
 #include "SyncPassword.h"
+#include "util.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -73,6 +74,7 @@ BOOL CPasswordManageApp::InitInstance()
 		//MessageBox(_T("User/Password error!"), _T("Error message"), MB_OK);
 		return FALSE;
 	m_strKey = cLoginDlg.getKey();
+	SqliteDatabase::GetDBController().ConfigureHistoryKey(m_strKey.substr(strlen(SIGN)));
 	// 如果一个运行在 Windows XP 上的应用程序清单指定要
 	// 使用 ComCtl32.dll 版本 6 或更高版本来启用可视化方式，
 	//则需要 InitCommonControlsEx()。  否则，将无法创建窗口。
