@@ -1,5 +1,7 @@
+#include <memory>
 #include "CExportXshellDlg.h"
 #include "util.h"
+#include <openssl/rc4.h>
 #include "hash.h"
 #include "afxdlgs.h"
 #include <shlobj.h>
@@ -102,6 +104,8 @@ void CExportXshell::OnBnClicked()
 
 void CExportXshell::OnBnClickedOk()
 {
+	RunWithErrorDialog([&]() {
+
 	// TODO: 在此添加控件通知处理程序代码
 	UpdateData();
 	if(m_strXshellPath.GetLength() == 0){
@@ -113,7 +117,7 @@ void CExportXshell::OnBnClickedOk()
 	readFileNameInDir(m_strXshellPath.GetBuffer(0),vFileFullPath);
 	int nTabs = g_pTabView->GetTabControl().GetTabsNum();
 	CPasswordView* pView = NULL;
-	std::vector<PasswordColumnInfo*> vecPasswordInfolList;
+	std::vector<std::shared_ptr<PasswordColumnInfo>> vecPasswordInfolList;
 	for (int nIndex = 0; nIndex < nTabs; nIndex++)
 	{
 		CString strTmpGroupName;
@@ -153,32 +157,27 @@ void CExportXshell::OnBnClickedOk()
 		std::string base64Decode = base64_decode(password);
 		unsigned char szBytesSha256[32] = { 0 };
 		sha256_buffer_byte((unsigned char*)key.c_str(), key.length(), szBytesSha256, 32);
-		std::string strData = getNchar(base64Decode, base64Decode.length() - 32);
-		unsigned char szDecryptData[64] = { 0 };
-		RC4_Decode(szBytesSha256, (unsigned char*)strData.c_str(), szDecryptData);
+		if(!base64Decode.empty() && base64Decode.size()<32) throw std::runtime_error("Invalid Xshell password data.");
+        std::string strData=base64Decode.empty()?std::string():base64Decode.substr(0,base64Decode.size()-32);
+        std::string decrypted(strData.size(),'\0');
+        RC4_KEY rc4; RC4_set_key(&rc4,32,szBytesSha256);
+        if(!strData.empty()) RC4(&rc4,strData.size(),reinterpret_cast<const unsigned char*>(strData.data()),reinterpret_cast<unsigned char*>(&decrypted[0]));
 
 		PasswordColumnInfo passwordInfo;
 		passwordInfo.Name = szHost;
 		passwordInfo.Username = szUserName;
-		std::string strTmp = aes_256_cbc_encode(m_strKey, (char*)szDecryptData);
-		passwordInfo.Password = base64_encode(strTmp.c_str(), strTmp.length()).c_str();
-		sprintf(szUrl, "%s:%s", szHost, szPort);
-		passwordInfo.Url = szUrl;
+		passwordInfo.Password = EncryptPassword(m_strKey, decrypted);
+		passwordInfo.Url = std::string(szHost) + ":" + szPort;
 		passwordInfo.GroupName = m_strExportGroup;
-		if (SqliteDatabase::GetDBController().IsExistByUrl(szUrl))
-		{
-			SqliteDatabase::GetDBController().UpdateControlInfoForXshell(passwordInfo);
-			nUpdate++;
-		}
-		else
-		{
-			SqliteDatabase::GetDBController().InsertPasswordInfo(passwordInfo);
-			nInsert++;
-		}
+        if (SqliteDatabase::GetDBController().UpdateControlInfoForXshell(passwordInfo)) ++nUpdate;
+        else ++nInsert;
 	}
 	SqliteDatabase::GetDBController().GetGroupListInfo(vecPasswordInfolList, m_strExportGroup.GetBuffer(0));
 	pView->ShowList(vecPasswordInfolList);
+	pView->SetVersion();
 	TCHAR szResult[200] = { 0 };
-	sprintf(szResult, "导入xhsell总数%d,插入%d,更新%d", vFileFullPath.size(), nInsert,nUpdate);
+	sprintf(szResult, "导入xhsell总数%d,插入%d,更新%d", static_cast<int>(vFileFullPath.size()), nInsert,nUpdate);
 	AfxMessageBox(szResult);
+
+	});
 }

@@ -1,8 +1,10 @@
+#include <memory>
 #include "CPasswordView.h"
 #include <afxcontrolbars.h>
 #include "PasswordManage.h"
 #include "CSetInfoDlg.h"
 #include "CSetRandomPasswordDlg.h"
+#include "CVersionsDlg.h"
 
 
 #include "util.h"
@@ -14,15 +16,16 @@ IMPLEMENT_DYNAMIC(CSetInfo, CDialogEx)
 CSetInfo::CSetInfo(PasswordColumnInfo* info) : CDialogEx(CSetInfo::IDD)
 {
 	CPasswordManageApp* pApp = (CPasswordManageApp*)AfxGetApp();
-	m_strKey = pApp->m_strKey.substr(7);
+	m_strKey = pApp->m_strKey.substr(strlen(SIGN));
 	if (info == NULL)
 		return;
 	if (info->id == -1)
 		return;
+	m_originalModifiedAt = info->ModifiedAt;
 	m_strPasswordID = info->PasswordId.c_str();
 	m_strName = info->Name.c_str();
 	m_strUsername = info->Username.c_str();
-	m_strPassword = aes_256_cbc_decode(m_strKey, base64_decode(info->Password)).c_str();
+	m_strPassword = DecryptPassword(m_strKey, info->Password).c_str();
 	m_strUrl = info->Url.c_str();
 	m_strNotes = info->Notes.c_str();
 	m_strGroup = info->GroupName.c_str();
@@ -31,13 +34,15 @@ CSetInfo::CSetInfo(PasswordColumnInfo* info) : CDialogEx(CSetInfo::IDD)
 
 CSetInfo::~CSetInfo()
 {
-
+	if (m_RandPassIcon)
+		DestroyIcon(m_RandPassIcon);
 }
 
 void CSetInfo::DoDataExchange(CDataExchange* pDX)
 {
 	CDialogEx::DoDataExchange(pDX);
 
+	DDX_Control(pDX, IDC_BUTTON_RAND_PASS, m_RandPassButton);
 	DDX_Control(pDX, IDC_EDIT_NAME, m_NameEdit);
 	DDX_Control(pDX, IDC_EDIT_USERNAME, m_UsernameEdit);
 	DDX_Control(pDX, IDC_EDIT_PASSWORD, m_PasswordEdit);
@@ -55,26 +60,47 @@ void CSetInfo::DoDataExchange(CDataExchange* pDX)
 
 BEGIN_MESSAGE_MAP(CSetInfo, CDialogEx)
 	ON_COMMAND(IDOK, OnOK)
+	ON_BN_CLICKED(IDC_BUTTON_HISTORY, &CSetInfo::OnHistory)
 	ON_BN_CLICKED(IDC_BUTTON_RAND_PASS, &CSetInfo::OnBnClickedButtonRandPass)
 END_MESSAGE_MAP()
 
 BOOL CSetInfo::OnInitDialog()
 {
+	try {
+
 	CDialogEx::OnInitDialog();
 
+	CClientDC dc(this);
+	const int iconSize = MulDiv(16, dc.GetDeviceCaps(LOGPIXELSX), 96);
+	m_RandPassIcon = static_cast<HICON>(::LoadImage(AfxGetResourceHandle(),
+		MAKEINTRESOURCE(IDI_GENERATE_PASSWORD), IMAGE_ICON, iconSize, iconSize, LR_DEFAULTCOLOR));
+	if (!m_RandPassIcon)
+		throw std::runtime_error("Cannot load the random password icon.");
+	m_RandPassButton.SetIcon(m_RandPassIcon);
+	if (m_RandPassToolTip.Create(this))
+	{
+		m_RandPassToolTip.AddTool(&m_RandPassButton, IDS_GENERATE_PASSWORD);
+		m_RandPassToolTip.Activate(TRUE);
+	}
+
+	GetDlgItem(IDC_BUTTON_HISTORY)->EnableWindow(!m_strPasswordID.IsEmpty());
 	SetGroupComboBox();
 
-	CString strTmpGroupName;
+	CString strTmpGroupName=m_strGroup;
 	int nIndex = g_pTabView->GetTabControl().GetActiveTab();
-	g_pTabView->GetTabControl().GetTabLabel(nIndex, strTmpGroupName);
+	if(strTmpGroupName.IsEmpty() && nIndex>=0) g_pTabView->GetTabControl().GetTabLabel(nIndex, strTmpGroupName);
 	int ntab = m_GroupComboBox.FindString(0, strTmpGroupName);
 	m_GroupComboBox.SetCurSel(ntab);
 	
 	return TRUE;
+
+	} catch(const std::exception& error) { ::MessageBoxA(nullptr,error.what(),"PasswordManage",MB_OK|MB_ICONERROR); EndDialog(IDCANCEL); return FALSE; }
 }
 
 BOOL CSetInfo::PreTranslateMessage(MSG* pMsg)
 {
+	if (m_RandPassToolTip.GetSafeHwnd())
+		m_RandPassToolTip.RelayEvent(pMsg);
 	//ȫѡ ctrl+A
 	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == 'A' && GetAsyncKeyState(VK_CONTROL))
 	{
@@ -90,18 +116,21 @@ BOOL CSetInfo::PreTranslateMessage(MSG* pMsg)
 
 void CSetInfo::OnOK()
 {
-	UpdateData(TRUE);
+	RunWithErrorDialog([&]() {
+
+	if(!UpdateData(TRUE)) return;
+	if(m_strName.IsEmpty()) { AfxMessageBox("Enter a record name."); return; }
+	if(m_strGroup.IsEmpty()) m_strGroup="default";
 	m_PasswordInfo.PasswordId = m_strPasswordID.GetBuffer();
 	m_PasswordInfo.Name = m_strName.GetBuffer();
 	m_PasswordInfo.Username = m_strUsername.GetBuffer();
-	std::string strTmp = aes_256_cbc_encode(m_strKey, m_strPassword.GetBuffer());
-	m_PasswordInfo.Password = base64_encode(strTmp.c_str(), strTmp.length()).c_str();
+	m_PasswordInfo.Password = EncryptPassword(m_strKey, m_strPassword.GetString());
 	m_PasswordInfo.Url = m_strUrl.GetBuffer();
 	m_PasswordInfo.Notes = m_strNotes.GetBuffer();
 	m_PasswordInfo.GroupName = m_strGroup.GetBuffer();
 	int nTabs = g_pTabView->GetTabControl().GetTabsNum();
 	CPasswordView* pView = NULL;
-	std::vector<PasswordColumnInfo*> vecPasswordInfolList;
+	std::vector<std::shared_ptr<PasswordColumnInfo>> vecPasswordInfolList;
 	for (int nIndex = 0; nIndex < nTabs; nIndex++)
 	{
 		CString strTmpGroupName;
@@ -119,15 +148,20 @@ void CSetInfo::OnOK()
 	}
 	if (SqliteDatabase::GetDBController().IsExist(m_strPasswordID.GetBuffer()))
 	{
-		SqliteDatabase::GetDBController().UpdateControlInfo(m_PasswordInfo);
+		SqliteDatabase::GetDBController().UpdateControlInfo(m_PasswordInfo, false, m_originalModifiedAt);
 	}
 	else
 	{
 		SqliteDatabase::GetDBController().InsertPasswordInfo(m_PasswordInfo);
 	}
 	SqliteDatabase::GetDBController().GetGroupListInfo(vecPasswordInfolList, m_PasswordInfo.GroupName);
-	pView->ShowList(vecPasswordInfolList);
-	EndDialog(0);
+	// Rebuild all groups so moving a record also removes its old row.
+	pView->DeleteALLPasswordInfo();
+	pView->LoadPasswordInfo();
+	pView->SetVersion();
+	EndDialog(IDOK);
+
+	});
 }
 
 void CSetInfo::SetGroupComboBox()
@@ -163,4 +197,13 @@ void CSetInfo::OnBnClickedButtonRandPass()
 	{
 		return;
 	}
+}
+void CSetInfo::OnHistory()
+{
+    RunWithErrorDialog([&]() {
+        if (m_strPasswordID.IsEmpty()) return;
+        CVersionsDlg dialog(true, m_strKey, m_strPasswordID.GetString(), this);
+        dialog.DoModal();
+        if (dialog.Changed()) EndDialog(IDCANCEL);
+    });
 }

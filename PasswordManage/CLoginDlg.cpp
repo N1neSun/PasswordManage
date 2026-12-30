@@ -50,11 +50,9 @@ BOOL CLogin::OnInitDialog()
 
 void CLogin::OnBnClickedOk()
 {
-	UpdateData();
+	if(!UpdateData(TRUE)) return;
 	// TODO: 在此添加控件通知处理程序代码
-	std::string strMD5Password = "";
-	md5_buffer_string((const unsigned char*)m_strLoginPassword.GetBuffer(), m_strLoginPassword.GetLength(), strMD5Password);
-	if (!LoadDecryptKey(strMD5Password.c_str(), m_strKey))
+	if (!LoadDecryptKey(m_strLoginPassword.GetString(), m_strKey))
 	{
 		AfxMessageBox(_T("登录失败！"));
 		return;

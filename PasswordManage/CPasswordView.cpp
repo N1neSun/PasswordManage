@@ -1,3 +1,4 @@
+#include <memory>
 #include "CPasswordView.h"
 #include <afxcontrolbars.h>
 #include "PasswordManage.h"
@@ -19,7 +20,7 @@ CPasswordView::CPasswordView()
 
 CPasswordView::~CPasswordView()
 {
-
+	m_records.clear();
 }
 
 BEGIN_MESSAGE_MAP(CPasswordView, CListView)
@@ -43,29 +44,20 @@ BOOL CPasswordView::PreCreateWindow(CREATESTRUCT& cs)
 	return CListView::PreCreateWindow(cs);
 }
 
-BOOL CPasswordView::PreTranslateMessage(MSG* pMsg)
-{
-	PasswordColumnInfo* ptmpInfo = NULL;
-	CPasswordManageApp* pApp = (CPasswordManageApp*)AfxGetApp();
-	POSITION pos = m_pListCtrl->GetFirstSelectedItemPosition();
-	int nIndex = m_pListCtrl->GetNextSelectedItem(pos);
-	if (nIndex == -1)
-	{
-		return FALSE;
-	}
-	ptmpInfo = (PasswordColumnInfo*)m_pListCtrl->GetItemData(nIndex);
-	//复制用户名
-	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == 'X' && GetAsyncKeyState(VK_CONTROL))
-	{
-		CopyStringToClipboard(ptmpInfo->Username);
-	}
-	//复制密码
-	if (pMsg->message == WM_KEYDOWN && pMsg->wParam == 'C' && GetAsyncKeyState(VK_CONTROL))
-	{
-		CopyStringToClipboard(aes_256_cbc_decode(pApp->m_strKey.substr(7), base64_decode(ptmpInfo->Password)));
-	}
-	
-	return CListView::PreTranslateMessage(pMsg);
+BOOL CPasswordView::PreTranslateMessage(MSG* pMsg) {
+    if(m_pListCtrl && ::IsWindow(m_pListCtrl->GetSafeHwnd()) && pMsg->message==WM_KEYDOWN && (GetAsyncKeyState(VK_CONTROL)&0x8000) && (pMsg->wParam=='X' || pMsg->wParam=='C')) {
+        POSITION pos=m_pListCtrl->GetFirstSelectedItemPosition();
+        if(pos) {
+            int index=m_pListCtrl->GetNextSelectedItem(pos);
+            auto* info=reinterpret_cast<PasswordColumnInfo*>(m_pListCtrl->GetItemData(index));
+            RunWithErrorDialog([&]() {
+                if(pMsg->wParam=='X') CopyStringToClipboard(info->Username);
+                else CopyStringToClipboard(DecryptPassword(static_cast<CPasswordManageApp*>(AfxGetApp())->m_strKey.substr(strlen(SIGN)),info->Password));
+            });
+            return TRUE;
+        }
+    }
+    return CListView::PreTranslateMessage(pMsg);
 }
 
 void CPasswordView::OnInitialUpdate()
@@ -97,7 +89,7 @@ BOOL CPasswordView::OnNotify(WPARAM wParam, LPARAM lParam, LRESULT* pResult)
 
 void CPasswordView::LoadPasswordInfo()
 {
-	std::vector<PasswordColumnInfo*> vecPasswordInfo;
+	std::vector<std::shared_ptr<PasswordColumnInfo>> vecPasswordInfo;
 	SqliteDatabase::GetDBController().GetPasswordInfoList(vecPasswordInfo);
 	for each (auto info in vecPasswordInfo)
 	{
@@ -126,19 +118,18 @@ void CPasswordView::LoadPasswordInfo()
 
 void CPasswordView::DeleteALLPasswordInfo()
 {
-	std::vector<PasswordColumnInfo*> vecPasswordInfo;
-	SqliteDatabase::GetDBController().GetPasswordInfoList(vecPasswordInfo);
+	std::vector<std::shared_ptr<PasswordColumnInfo>> vecPasswordInfo;
 	int nTabs = g_pTabView->GetTabControl().GetTabsNum();
 	for (int nTabIndex = 0; nTabIndex < nTabs; nTabIndex++)
 	{
 		CPasswordView* pView = DYNAMIC_DOWNCAST(CPasswordView, g_pTabView->GetTabControl().GetTabWnd(nTabIndex));
-		pView->m_pListCtrl->DeleteAllItems();
+		pView->ClearRecords();
 	}
 }
 
-void  CPasswordView::ShowList(std::vector<PasswordColumnInfo*> vectPasswordInfoList)
+void  CPasswordView::ShowList(std::vector<std::shared_ptr<PasswordColumnInfo>> vectPasswordInfoList)
 {
-	m_pListCtrl->DeleteAllItems();
+	ClearRecords();
 	
 	for each (auto info in vectPasswordInfoList)
 	{
@@ -150,11 +141,12 @@ void  CPasswordView::ShowList(std::vector<PasswordColumnInfo*> vectPasswordInfoL
 		m_pListCtrl->SetItemText(index, 3, _T("******"));
 		m_pListCtrl->SetItemText(index, 4, info->Url.c_str());
 		m_pListCtrl->SetItemText(index, 5, info->Notes.c_str());
-		m_pListCtrl->SetItemData(index, (DWORD)info);
+		m_pListCtrl->SetItemData(index, reinterpret_cast<DWORD_PTR>(info.get()));
+		m_records.push_back(info);
 	}
 }
 
-void CPasswordView::InsertListInfo(PasswordColumnInfo* info)
+void CPasswordView::InsertListInfo(std::shared_ptr<PasswordColumnInfo> info)
 {
 	int nCnt = m_pListCtrl->GetItemCount();
 	int index = m_pListCtrl->InsertItem(nCnt, "", 0);
@@ -164,7 +156,8 @@ void CPasswordView::InsertListInfo(PasswordColumnInfo* info)
 	m_pListCtrl->SetItemText(index, 3, _T("******"));
 	m_pListCtrl->SetItemText(index, 4, info->Url.c_str());
 	m_pListCtrl->SetItemText(index, 5, info->Notes.c_str());
-	m_pListCtrl->SetItemData(index, (DWORD)info);
+	m_pListCtrl->SetItemData(index, reinterpret_cast<DWORD_PTR>(info.get()));
+	m_records.push_back(info);
 }
 
 void CPasswordView::OnContextMenu(CWnd* /*pWnd*/, CPoint point)
@@ -195,6 +188,9 @@ void CPasswordView::OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags)
 
 void CPasswordView::OnRclick(NMHDR* pNMHDR, LRESULT* pResult)
 {
+	*pResult=0;
+	RunWithErrorDialog([&]() {
+
 	PasswordColumnInfo* ptmpInfo = NULL;
 	POSITION pos = m_pListCtrl->GetFirstSelectedItemPosition();
 	int nIndex = m_pListCtrl->GetNextSelectedItem(pos);
@@ -219,21 +215,18 @@ void CPasswordView::OnRclick(NMHDR* pNMHDR, LRESULT* pResult)
 		(nMenuResult == ID_MENU_EDIT || nMenuResult == ID_MENU_DELETE
 			|| nMenuResult == ID_COPYUSERNAME || nMenuResult == ID_COPYPASSWORD))
 		ptmpInfo = (PasswordColumnInfo*)m_pListCtrl->GetItemData(nIndex);
-	CSetInfo setInfoDlg(ptmpInfo);
-	std::vector<PasswordColumnInfo*> vecPasswordInfolList;
+	std::vector<std::shared_ptr<PasswordColumnInfo>> vecPasswordInfolList;
 	int nTab = g_pTabView->GetTabControl().GetActiveTab();
 	CPasswordView* pView = DYNAMIC_DOWNCAST(CPasswordView, g_pTabView->GetTabControl().GetTabWnd(nTab));
 	switch (nMenuResult)
 	{
-	case ID_MENU_ADD:
-
-		setInfoDlg.DoModal();
-		SetVersion();
-		break;
+	case ID_MENU_ADD: {
+        CSetInfo dialog(nullptr); dialog.DoModal();
+        break;
+    }
 	case ID_MENU_DELETE:
 		if (ptmpInfo != NULL)
 		{
-			ptmpInfo->Isdelete = 1;
 			SqliteDatabase::GetDBController().RemovePasswordInfo(*ptmpInfo);
 			SqliteDatabase::GetDBController().GetGroupListInfo(vecPasswordInfolList, ptmpInfo->GroupName);
 			if (vecPasswordInfolList.size())
@@ -242,28 +235,33 @@ void CPasswordView::OnRclick(NMHDR* pNMHDR, LRESULT* pResult)
 			}
 			else
 			{
-				g_pTabView->RemoveView(nTab);
+				pView->ShowList(vecPasswordInfolList);
 			}
 			SetVersion();
 		}
 		break;
-	case ID_MENU_EDIT:
-		setInfoDlg.DoModal();
-		SetVersion();
-		break;
+	case ID_MENU_EDIT: {
+        CSetInfo dialog(ptmpInfo); dialog.DoModal();
+        break;
+    }
 	case ID_COPYUSERNAME:
 		CopyStringToClipboard(ptmpInfo->Username);
 		break;
 	case ID_COPYPASSWORD:
-		CopyStringToClipboard(ptmpInfo->Password);
+		CopyStringToClipboard(DecryptPassword(static_cast<CPasswordManageApp*>(AfxGetApp())->m_strKey.substr(strlen(SIGN)), ptmpInfo->Password));
 		break;
 	default:
 		break;
 	}
+
+	});
 }
 
 void CPasswordView::OnDoubleClick(NMHDR* pNMHDR, LRESULT* pResult)
 {
+	*pResult=0;
+	RunWithErrorDialog([&]() {
+
 	PasswordColumnInfo* ptmpInfo = NULL;
 	POSITION pos = m_pListCtrl->GetFirstSelectedItemPosition();
 	int nIndex = m_pListCtrl->GetNextSelectedItem(pos);
@@ -272,6 +270,8 @@ void CPasswordView::OnDoubleClick(NMHDR* pNMHDR, LRESULT* pResult)
 	ptmpInfo = (PasswordColumnInfo*)m_pListCtrl->GetItemData(nIndex);
 	CSetInfo setInfoDlg(ptmpInfo);
 	setInfoDlg.DoModal();
+
+	});
 }
 
 void CPasswordView::SetVersion()
@@ -284,7 +284,7 @@ void CPasswordView::SetVersion()
 std::string CPasswordView::GetVersion()
 {
 	CJson jsFirmware;
-	std::vector<PasswordColumnInfo*> vecPasswordInfo;
+	std::vector<std::shared_ptr<PasswordColumnInfo>> vecPasswordInfo;
 	SqliteDatabase::GetDBController().GetPasswordInfoList(vecPasswordInfo);
 	if (vecPasswordInfo.empty())
 	{
@@ -309,4 +309,9 @@ std::string CPasswordView::GetVersion()
 	if (strSyncDataMd5.empty())
 		return "";
 	return strSyncDataMd5;
+}
+
+void CPasswordView::ClearRecords() {
+	if(m_pListCtrl && ::IsWindow(m_pListCtrl->GetSafeHwnd())) m_pListCtrl->DeleteAllItems();
+	m_records.clear();
 }
